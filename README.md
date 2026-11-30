@@ -18,6 +18,8 @@ flow collector such as Graylog, ntopng, nfdump, Elastic or any other NetFlow / I
 - **Local copy:** all flows are also stored as hourly CSV files (default 24 h retention).
 - **Sniff-only:** packets are never modified, dropped or injected; only headers are used.
 
+[Download](../../releases) · [Code signing policy](CODE_SIGNING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+
 > Status: 1.0. IPv4 by default, IPv6 optional (NetFlow v9 / IPFIX). Windows 10/11 and
 > Windows Server, x64.
 
@@ -195,6 +197,12 @@ builds and publishes a GitHub release automatically
 | `internal/` | configuration, interface detection, service management, option parsing |
 | `tools/mksyso/` | embeds the application manifest without external tools |
 | `third_party/windivert/` | WinDivert 2.2.2 x64, unmodified (LGPL-3.0) |
+
+## Code signing policy
+
+See [CODE_SIGNING.md](CODE_SIGNING.md). Free code signing provided by
+[SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org) (application pending).
 
 ## License
 

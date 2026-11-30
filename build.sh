@@ -18,14 +18,20 @@ LDFLAGS="-s -w -X main.version=$VERSION"
 WD=third_party/windivert
 PAYLOAD=cmd/winflowd-setup/payload
 
+COPY="Copyright (c) 2026 The winflowd authors. MIT License."
+mksyso() { GOOS= GOARCH= go run ./tools/mksyso -version "$VERSION" -product winflowd \
+	-company "winflowd project" -copyright "$COPY" "$@"; }
+
 mkdir -p dist "$PAYLOAD"
+mksyso -description "winflowd NetFlow/IPFIX exporter" -filename winflowd.exe \
+	-o cmd/winflowd/rsrc_windows_amd64.syso
 go build -trimpath -ldflags="$LDFLAGS" -o dist/winflowd.exe ./cmd/winflowd
 cp dist/winflowd.exe "$PAYLOAD/winflowd.exe"
 cp README.md LICENSE THIRD_PARTY_NOTICES.md "$PAYLOAD/"
 cp $WD/WinDivert.dll $WD/WinDivert64.sys $WD/LICENSE-WinDivert.txt "$PAYLOAD/"
 cp $WD/WinDivert.dll $WD/WinDivert64.sys dist/
 
-GOOS= GOARCH= go run ./tools/mksyso -version "$VERSION" \
+mksyso -description "winflowd setup" -filename winflowd-setup.exe \
 	-manifest cmd/winflowd-setup/winflowd-setup.manifest \
 	-o cmd/winflowd-setup/rsrc_windows_amd64.syso
 go build -trimpath -ldflags="$LDFLAGS" -o dist/winflowd-setup.exe ./cmd/winflowd-setup
@@ -36,7 +42,7 @@ if [ "$1" = "release" ]; then
 	rm -rf "$REL" && mkdir -p "$REL/portable"
 	cp dist/winflowd-setup.exe "$REL/winflowd-$VERSION-setup.exe"
 	cp dist/winflowd.exe $WD/WinDivert.dll $WD/WinDivert64.sys $WD/LICENSE-WinDivert.txt \
-		winflowd.ini README.md README.hr.md LICENSE THIRD_PARTY_NOTICES.md "$REL/portable/"
+		winflowd.ini README.md README.hr.md LICENSE THIRD_PARTY_NOTICES.md CODE_SIGNING.md "$REL/portable/"
 	(cd "$REL/portable" && zip -q -X "../winflowd-$VERSION-portable.zip" *)
 	rm -rf "$REL/portable"
 	(cd "$REL" && sha256sum winflowd-* > SHA256SUMS.txt)
