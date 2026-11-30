@@ -1,0 +1,18 @@
+//go:build !windows
+
+package main
+
+import "errors"
+
+// Live capture is implemented only for Windows (WinDivert). On other systems
+// this build can still replay capture files with -r (useful for testing).
+
+var errNoLive = errors.New("live capture is only supported in the Windows build; use -r <file.pcap>")
+
+func listInterfaces() error { return errNoLive }
+
+func openLive([]string, bool, string) (PacketSource, []LiveInfo, string, error) {
+	return nil, nil, "", errNoLive
+}
+
+func defaultIfIndex() (uint32, string, error) { return 0, "", errNoLive }
