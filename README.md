@@ -1,0 +1,202 @@
+# winflowd
+
+*English | [Hrvatski](README.hr.md)*
+
+**NetFlow v9, IPFIX and NetFlow v5 exporter for Windows**, in the spirit of
+[softflowd](https://github.com/irino/softflowd). It captures the traffic of the
+Windows computer it runs on, aggregates packets into flows and sends them to a
+flow collector such as Graylog, ntopng, nfdump, Elastic or any other NetFlow / IPFIX collector.
+
+- **No Npcap, no license limits:** capture uses [WinDivert 2.2](https://reqrypt.org/windivert.html),
+  a Microsoft-signed open-source driver that is included. Nothing else to install.
+- **Built for rollout:** installer with GUI and command line, `/silent` mode,
+  Windows service, Programs and Features entry, clean uninstall.
+- **Laptops welcome:** `interfaces = auto` follows the default route (cable ↔ Wi-Fi)
+  and waits for the network at boot.
+- **Collector-friendly:** accurate direction and Windows ifIndex per flow,
+  Source ID / Observation Domain ID for grouping, standard IANA fields only.
+- **Local copy:** all flows are also stored as hourly CSV files (default 24 h retention).
+- **Sniff-only:** packets are never modified, dropped or injected; only headers are used.
+
+> Status: 1.0. IPv4 by default, IPv6 optional (NetFlow v9 / IPFIX). Windows 10/11 and
+> Windows Server, x64.
+
+## Quick start
+
+1. Download `winflowd-<version>-setup.exe` from [Releases](../../releases).
+2. Run it (it asks for administrator rights), fill in the form and click **Install**:
+
+| Field | Default |
+|---|---|
+| Source name | computer name |
+| Source ID | 1 (Observation Domain ID for grouping in the collector) |
+| Primary interface | the interface of the default route; **Automatic** follows the route while running |
+| Additional interfaces | any other active interfaces (multi-NIC) |
+| NetFlow collector | IP address or FQDN |
+| Protocol / port | NetFlow v9 / 2055 (IPFIX: 4739) |
+| Service | Automatic start (optional Delayed start) |
+
+The bottom of the window shows the **equivalent command line**, ready to copy
+for unattended installation on other computers.
+
+## Command-line installation
+
+Run from an administrator prompt. Options can be written Windows-style
+(`/server x`, `/port:2055`, `/SILENT`) or Unix-style (`-server x`); names are
+case-insensitive.
+
+```bat
+winflowd-setup.exe install /server graylog.example.local
+winflowd-setup.exe install /server 10.0.0.50 /protocol ipfix /source-id 1001 /interface auto /silent
+winflowd-setup.exe install /server 10.0.0.50 /interface Ethernet /extra "Ethernet 2" /delayed-start /silent
+winflowd-setup.exe interfaces
+winflowd-setup.exe uninstall /purge /silent
+winflowd-setup.exe /?
+```
+
+- `interfaces` lists the network interfaces and marks the default route.
+- `uninstall /purge /silent` also deletes local data and logs.
+
+| Option | Meaning |
+|---|---|
+| `/server` | collector IP address or FQDN (required for a new install) |
+| `/port` | UDP port (default 2055, or 4739 for IPFIX) |
+| `/protocol` | `netflow9` (default), `ipfix` or `netflow5` |
+| `/source-name` | name of this source (default: computer name) |
+| `/source-id` | Source ID / Observation Domain ID, 0–4294967295 (NetFlow v5: 0–255) |
+| `/interface` | `auto`, interface name, IP address or number from `interfaces` (default: current default-route interface) |
+| `/extra` | additional interfaces, comma-separated |
+| `/delayed-start` | service start type *Automatic (Delayed Start)* |
+| `/no-start` | do not start the service after installation |
+| `/quiet` | no pause at the end |
+| `/silent` | no output at all; result in the exit code and in `%ProgramData%\winflowd\logs\setup.log` |
+
+Exit codes: `0` success, `1` error, `2` invalid arguments. Running setup again
+updates an existing installation and keeps all other settings.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Program, WinDivert, configuration | `C:\Program Files\winflowd\` (`winflowd.exe`, `winflowd.ini`, `WinDivert.dll`, `WinDivert64.sys`) |
+| Local flow data | `C:\ProgramData\winflowd\data\flows-YYYY-MM-DD_HH.csv` |
+| Logs | `C:\ProgramData\winflowd\logs\winflowd-YYYY-MM-DD.log` |
+| Service | `winflowd` (LocalSystem), depends on Base Filtering Engine (BFE) |
+
+## Configuration (`winflowd.ini`)
+
+Every setting is documented in the file. After editing, restart the service
+(`sc stop winflowd` then `sc start winflowd`). Main settings:
+
+```ini
+[collector]
+server      = graylog.example.local
+port        = 2055
+protocol    = netflow9        ; netflow9, ipfix or netflow5
+source_name = PC-01
+source_id   = 1001            ; Source ID / Observation Domain ID
+
+[capture]
+interfaces  = auto            ; auto, or e.g.: Ethernet, Ethernet 2
+route_check = 30s             ; how often "auto" re-checks the default route
+filter      =                 ; optional WinDivert filter, e.g. tcp.DstPort != 3389
+ipv6        = no
+
+[timeouts]
+active   = 1m
+inactive = 15s
+tcp_fin  = 5s
+
+[storage]
+store_flows   = yes
+data_dir      = C:\ProgramData\winflowd\data
+retention     = 24h           ; e.g. 12h, 2d, 7d
+log_dir       = C:\ProgramData\winflowd\logs
+log_retention = 7d
+```
+
+## Exported fields
+
+| | NetFlow v9 / IPFIX | NetFlow v5 |
+|---|---|---|
+| Addresses, ports, protocol, ToS, TCP flags | ✓ | ✓ |
+| Bytes, packets (64-bit) | ✓ | 32-bit |
+| Start / end time | v9: FIRST/LAST_SWITCHED; IPFIX: flowStart/EndMilliseconds | ✓ |
+| Direction (field 61) | ✓ | via input/output interface |
+| Input / output interface = Windows ifIndex | ✓ | ✓ |
+| Source ID / observationDomainId | header and every record (field 149) | Engine ID (0–255) |
+| IPv6 | optional | – |
+
+Bytes are counted at layer 3 (IP header and payload). ICMP type/code is carried
+in the destination port (type × 256 + code), as Cisco does. winflowd's own
+export packets are not counted.
+
+## Collector notes
+
+- **Graylog:** use a *NetFlow UDP* input for NetFlow v9/v5, or an *IPFIX UDP*
+  input for IPFIX. Only standard IANA fields are used, so no extra field
+  definitions are needed. Raise the input's *Receive Buffer Size* (1–4 MB), as
+  flows arrive in bursts.
+- NetFlow has no hostname field. The collector sees the sender's IP address;
+  `source_name` appears in the local CSV files and logs. Use `source_id` for grouping.
+- Connection attempts blocked by the Windows Firewall are still seen (WinDivert
+  captures at the IP layer, before the firewall's decision). They appear as
+  inbound TCP flows with only the SYN flag (TCP_FLAGS = 2) and no reply.
+
+## Things to know
+
+- **Antivirus / EDR:** some security products flag WinDivert because malware
+  also uses it. Allow the driver by hash before a wide rollout; see [SECURITY.md](SECURITY.md).
+  If blocked, the log says `WinDivert: driver blocked`.
+- WinDivert sees this computer's own traffic. Promiscuous capture (other hosts'
+  traffic from a mirror port) is not supported.
+- With large TCP transfers Windows uses *large send offload*: WinDivert sees fewer,
+  larger packets than go on the wire. Byte counts are exact; packet counts can be lower.
+- Loopback (`127.0.0.1`) traffic is not captured.
+
+## Portable mode and diagnostics
+
+The portable ZIP runs without installation. From an administrator prompt in its folder:
+
+```bat
+winflowd.exe /list
+winflowd.exe /n 10.0.0.50:2055 /v
+winflowd.exe /n 10.0.0.50:4739 /proto ipfix /i "Ethernet,Wi-Fi" /v
+winflowd.exe /r capture.pcapng /n 10.0.0.50:2055 /v
+```
+
+- `/list` shows the interfaces, ifIndex and the default route.
+- `/v` prints every exported flow (Ctrl+C to stop).
+- `/r` replays a capture file (e.g. from Wireshark or `pktmon etl2pcap`) instead
+  of capturing live.
+
+## Building from source
+
+Requires Go 1.22 or newer and nothing else. WinDivert binaries are in
+`third_party/windivert/`, and the administrator manifest is embedded by the
+included `tools/mksyso`.
+
+```
+go mod tidy
+./build.sh            # Linux/macOS -> dist/
+.\build.ps1           # Windows PowerShell
+./build.sh release    # also release/ with setup, portable ZIP and SHA256SUMS.txt
+go test ./...
+```
+
+The version comes from the `VERSION` file. Pushing a tag such as `v1.0.0`
+builds and publishes a GitHub release automatically
+(`.github/workflows/release.yml`).
+
+| Path | Contents |
+|---|---|
+| `cmd/winflowd/` | the service: WinDivert capture, flow table, NetFlow v9/v5 and IPFIX, local store |
+| `cmd/winflowd-setup/` | installer: GUI ([lxn/walk](https://github.com/lxn/walk)) and CLI |
+| `internal/` | configuration, interface detection, service management, option parsing |
+| `tools/mksyso/` | embeds the application manifest without external tools |
+| `third_party/windivert/` | WinDivert 2.2.2 x64, unmodified (LGPL-3.0) |
+
+## License
+
+winflowd is released under the [MIT License](LICENSE). Third-party components
+and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

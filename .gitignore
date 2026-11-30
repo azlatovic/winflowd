@@ -1,0 +1,7 @@
+dist/
+cmd/winflowd-setup/payload/
+*.syso
+go.work
+go.work.sum
+*.exe
+release/
