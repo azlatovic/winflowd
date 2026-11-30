@@ -314,7 +314,7 @@ func runGUI(uninstallMode bool) {
 			Composite{
 				Layout: HBox{MarginsZero: true},
 				Children: []Widget{
-					Label{Text: "Packet capture: WinDivert 2.2 (included, nothing else to install)"},
+					Label{Text: "Installs the program, the Windows service \"winflowd\" and the WinDivert 2.2 packet capture driver (sniff-only)."},
 					LinkLabel{Text: `<a href="https://reqrypt.org/windivert.html">more</a>`,
 						OnLinkActivated: func(l *walk.LinkLabelLink) { openURL(l.URL()) }},
 					HSpacer{},
