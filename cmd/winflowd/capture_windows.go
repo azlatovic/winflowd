@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -209,7 +210,9 @@ func (s *divertSource) Close() {
 	}
 }
 
-// adapters returns the adapters offered for capture: up and not loopback.
+// adapters returns the adapters offered for capture (connected ones and
+// disconnected physical Ethernet / Wi-Fi), plus all non-loopback adapters for
+// resolving names that are not in that list.
 func adapters() ([]winif.Adapter, int, error) {
 	all, err := winif.List()
 	if err != nil {
@@ -217,11 +220,22 @@ func adapters() ([]winif.Adapter, int, error) {
 	}
 	var out []winif.Adapter
 	for _, a := range all {
-		if a.Up && !a.Loopback {
+		if a.Selectable() {
 			out = append(out, a)
 		}
 	}
 	return out, winif.DefaultAdapter(out), nil
+}
+
+func allAdapters() []winif.Adapter {
+	all, _ := winif.List()
+	var out []winif.Adapter
+	for _, a := range all {
+		if !a.Loopback {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func listInterfaces() error {
@@ -238,7 +252,11 @@ func listInterfaces() error {
 		for _, ip := range a.IPs {
 			ips = append(ips, ip.String())
 		}
-		fmt.Printf("%2d. %s%s\n    %s\n    ifIndex %d, IP: %s\n", i+1, a.Name, mark, a.Description, a.IfIndex, strings.Join(ips, ", "))
+		state := "connected"
+		if !a.Up || len(ips) == 0 {
+			state = "disconnected"
+		}
+		fmt.Printf("%2d. %s%s\n    %s\n    ifIndex %d, %s, IP: %s\n", i+1, a.Name, mark, a.Description, a.IfIndex, state, strings.Join(ips, ", "))
 	}
 	if err := loadWinDivert(); err != nil {
 		fmt.Println("\nWARNING:", err)
@@ -246,50 +264,71 @@ func listInterfaces() error {
 	return nil
 }
 
-func resolveInterfaces(specs []string) ([]LiveInfo, error) {
+// resolveInterfaces maps the configured interfaces to adapters. Interfaces
+// that are disconnected are included (capture is by ifIndex, which does not
+// change, so their traffic is seen as soon as they connect). Interfaces that
+// do not exist at the moment are returned in missing; an error is returned
+// only when nothing could be resolved.
+func resolveInterfaces(specs []string) (ifs []LiveInfo, missing []string, err error) {
 	list, def, err := adapters()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(specs) == 0 {
 		specs = []string{"auto"}
 	}
-	var out []LiveInfo
+	noRoute := false
 	seen := map[uint32]bool{}
 	for _, spec := range specs {
 		var a winif.Adapter
-		if strings.EqualFold(spec, "auto") {
+		var e error
+		switch n, convErr := strconv.Atoi(spec); {
+		case strings.EqualFold(spec, "auto"):
 			if def < 0 {
-				return nil, errNoDefaultRoute
+				noRoute = true
+				continue
 			}
 			a = list[def]
-		} else if n, err := strconv.Atoi(spec); err == nil && strconv.Itoa(n) == spec {
+		case convErr == nil && strconv.Itoa(n) == spec:
 			if n < 1 || n > len(list) {
-				return nil, fmt.Errorf("%w: interface number %d out of range 1..%d (see winflowd -list)", errIfaceUnavailable, n, len(list))
+				missing = append(missing, spec)
+				continue
 			}
 			a = list[n-1]
-		} else if a, err = winif.Find(list, spec); err != nil {
-			return nil, fmt.Errorf("%w: %q: %v (see winflowd -list)", errIfaceUnavailable, spec, err)
+		default:
+			if a, e = winif.Find(list, spec); e != nil {
+				if a, e = winif.Find(allAdapters(), spec); e != nil {
+					missing = append(missing, spec)
+					continue
+				}
+			}
 		}
 		if seen[a.IfIndex] {
 			continue
 		}
 		seen[a.IfIndex] = true
-		out = append(out, LiveInfo{FriendlyName: a.Name, Description: a.Description, IfIndex: a.IfIndex, Addrs: a.IPs})
+		ifs = append(ifs, LiveInfo{FriendlyName: a.Name, Description: a.Description, IfIndex: a.IfIndex, Addrs: a.IPs})
 	}
-	return out, nil
+	if len(ifs) == 0 {
+		if noRoute {
+			return nil, missing, errNoDefaultRoute
+		}
+		return nil, missing, fmt.Errorf("%w: %s (see winflowd -list)", errIfaceUnavailable, strings.Join(missing, ", "))
+	}
+	return ifs, missing, nil
 }
 
-// defaultIfIndex returns the interface that currently carries the default route.
-func defaultIfIndex() (uint32, string, error) {
-	list, def, err := adapters()
+// wantedIfIndexes is the set of interfaces that should be captured right now.
+func wantedIfIndexes(specs []string) ([]uint32, error) {
+	ifs, _, err := resolveInterfaces(specs)
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
-	if def < 0 {
-		return 0, "", errNoDefaultRoute
+	out := make([]uint32, len(ifs))
+	for i, x := range ifs {
+		out[i] = x.IfIndex
 	}
-	return list[def].IfIndex, list[def].Name, nil
+	return out, nil
 }
 
 // buildFilter restricts capture to the selected interfaces and IP versions.
@@ -314,9 +353,12 @@ func buildFilter(ifs []LiveInfo, ipv6 bool, user string) string {
 
 // openLive opens one WinDivert sniffing handle for all selected interfaces.
 func openLive(specs []string, ipv6 bool, userFilter string) (PacketSource, []LiveInfo, string, error) {
-	ifs, err := resolveInterfaces(specs)
+	ifs, missing, err := resolveInterfaces(specs)
 	if err != nil {
 		return nil, nil, "", err
+	}
+	for _, m := range missing {
+		log.Printf("interface %q is not present now; capturing on the others and checking again periodically", m)
 	}
 	if err := loadWinDivert(); err != nil {
 		return nil, ifs, "", err

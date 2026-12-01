@@ -30,13 +30,14 @@ flow collector such as Graylog, ntopng, nfdump, Elastic or any other NetFlow / I
 
 | Field | Default |
 |---|---|
-| Source name | computer name |
-| Source ID | 1 (Observation Domain ID for grouping in the collector) |
+| **Action** | Install / update (service startup type and "start now"), or Uninstall (optionally with data and logs) |
+| NetFlow collector (required) | IP address or FQDN |
+| Protocol / port (required) | NetFlow v9 / 2055 (IPFIX: 4739) |
+| Source ID | 1; sent with every flow, for grouping in the collector |
+| Source name | computer name; stored in local data and logs only, not sent via NetFlow / IPFIX |
 | Primary interface | the interface of the default route; **Automatic** follows the route while running |
-| Additional interfaces | any other active interfaces (multi-NIC) |
-| NetFlow collector | IP address or FQDN |
-| Protocol / port | NetFlow v9 / 2055 (IPFIX: 4739) |
-| Service | Automatic start (optional Delayed start) |
+| Additional interfaces | any other interfaces (multi-NIC), including disconnected Ethernet / Wi-Fi |
+| Startup type | Automatic; or Automatic (delayed start), or Manual (does not start with Windows) |
 
 The bottom of the window shows the **equivalent command line**, ready to copy
 for unattended installation on other computers.
@@ -50,7 +51,7 @@ case-insensitive.
 ```bat
 winflowd-setup.exe install /server graylog.example.local
 winflowd-setup.exe install /server 10.0.0.50 /protocol ipfix /source-id 1001 /interface auto /silent
-winflowd-setup.exe install /server 10.0.0.50 /interface Ethernet /extra "Ethernet 2" /delayed-start /silent
+winflowd-setup.exe install /server 10.0.0.50 /interface Ethernet /extra "Ethernet 2" /startup delayed /silent
 winflowd-setup.exe interfaces
 winflowd-setup.exe uninstall /purge /silent
 winflowd-setup.exe /?
@@ -68,13 +69,19 @@ winflowd-setup.exe /?
 | `/source-id` | Source ID / Observation Domain ID, 0–4294967295 (NetFlow v5: 0–255) |
 | `/interface` | `auto`, interface name, IP address or number from `interfaces` (default: current default-route interface) |
 | `/extra` | additional interfaces, comma-separated |
-| `/delayed-start` | service start type *Automatic (Delayed Start)* |
-| `/no-start` | do not start the service after installation |
+| `/startup` | service startup type: `auto` (default), `delayed` or `manual` (does not start with Windows) |
+| `/no-start` | do not start the service now |
 | `/quiet` | no pause at the end |
 | `/silent` | no output at all; result in the exit code and in `%ProgramData%\winflowd\logs\setup.log` |
 
 Exit codes: `0` success, `1` error, `2` invalid arguments. Running setup again
-updates an existing installation and keeps all other settings.
+updates an existing installation and keeps all other settings, including the
+service startup type unless `/startup` is given.
+
+Uninstall also cleans up partial installations and leftovers (program files
+without a service, a service without files, our WinDivert driver, or data from
+an earlier installation). A WinDivert driver installed by another program is
+left in place.
 
 ## Where things are
 

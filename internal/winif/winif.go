@@ -20,6 +20,7 @@ type Adapter struct {
 	Loopback    bool
 	HasGateway  bool
 	Metric      uint32
+	Type        uint32 // IANA ifType: 6 = Ethernet, 71 = Wi-Fi (IEEE 802.11)
 }
 
 // NPFName is the NDIS device name (\\Device\\NPF_{GUID}) used by pcap-style tools.
@@ -50,11 +51,37 @@ func (a Adapter) Label() string {
 	if a.Description != "" && a.Description != a.Name {
 		s += " (" + a.Description + ")"
 	}
+	if !a.Up || len(ips) == 0 {
+		s += "  (disconnected)"
+	}
 	return s
 }
 
 // Usable reports whether the adapter is worth offering for IPv4 capture.
 func (a Adapter) Usable() bool { return a.Up && !a.Loopback && len(a.IPv4()) > 0 }
+
+// Selectable reports whether the adapter should be offered for capture: every
+// connected adapter with IPv4, and physical Ethernet / Wi-Fi adapters that are
+// currently disconnected (e.g. a laptop's Ethernet port while on Wi-Fi), but
+// not virtual helper adapters that are never used for traffic.
+func (a Adapter) Selectable() bool {
+	if a.Loopback {
+		return false
+	}
+	if a.Usable() {
+		return true
+	}
+	if a.Up || (a.Type != 6 && a.Type != 71) {
+		return false
+	}
+	d := strings.ToLower(a.Description + " " + a.Name)
+	for _, noise := range []string{"wi-fi direct", "bluetooth", "kernel debug", "virtual adapter"} {
+		if strings.Contains(d, noise) {
+			return false
+		}
+	}
+	return true
+}
 
 // DefaultRouteIP returns the local IPv4 address the OS would use to reach the
 // internet. A UDP "connect" only consults the routing table; nothing is sent.

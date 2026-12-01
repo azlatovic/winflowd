@@ -18,6 +18,7 @@ import (
 
 	"winflowd/internal/cliargs"
 	"winflowd/internal/config"
+	"winflowd/internal/svcinst"
 	"winflowd/internal/winif"
 )
 
@@ -56,12 +57,13 @@ Commands:
                       auto = follow the default route while running (laptops)
                       (default: the interface of the current default route)
       /extra          additional interfaces, comma-separated
-      /delayed-start  service start type "Automatic (Delayed Start)" instead of "Automatic"
-      /no-start       do not start the service after installation
+      /startup        service startup type: auto (default), delayed or manual
+                      (manual = does not start with Windows); /delayed-start = /startup delayed
+      /no-start       do not start the service now
       /quiet          no pause at the end (output is still printed)
       /silent         no output at all; result goes to the exit code and to
                       %%ProgramData%%\winflowd\logs\setup.log
-  winflowd-setup uninstall [/purge] [/quiet | /silent]  uninstall
+  winflowd-setup uninstall [/purge] [/quiet | /silent]  uninstall, also partial installations
       /purge          also delete locally stored data and logs
   winflowd-setup interfaces                             list network interfaces
   winflowd-setup version
@@ -127,7 +129,7 @@ func usableAdapters() ([]winif.Adapter, int) {
 	all, _ := winif.List()
 	var out []winif.Adapter
 	for _, a := range all {
-		if a.Usable() {
+		if a.Selectable() {
 			out = append(out, a)
 		}
 	}
@@ -137,7 +139,7 @@ func usableAdapters() ([]winif.Adapter, int) {
 func cliInterfaces() int {
 	list, def := usableAdapters()
 	if len(list) == 0 {
-		fmt.Println("No active network interfaces with an IPv4 address.")
+		fmt.Println("No network interfaces found.")
 		return 1
 	}
 	for i, a := range list {
@@ -179,6 +181,7 @@ func cliInstall(args []string, pause *bool) int {
 	extra := fs.String("extra", "", "")
 	noStart := fs.Bool("no-start", false, "")
 	delayed := fs.Bool("delayed-start", false, "")
+	startup := fs.String("startup", ex.StartType, "")
 	quiet := fs.Bool("quiet", false, "")
 	fs.Bool("silent", false, "")
 	fs.Usage = usage
@@ -199,11 +202,17 @@ func cliInstall(args []string, pause *bool) int {
 		Server:       strings.TrimSpace(*server),
 		Port:         *port,
 		StartService: !*noStart,
-		DelayedStart: *delayed,
 	}
+
 	var err error
 	if o.Protocol, err = config.NormalizeProtocol(*proto); err != nil {
 		return fail(err)
+	}
+	if o.Startup, err = svcinst.NormalizeStartType(*startup); err != nil {
+		return fail(err)
+	}
+	if *delayed {
+		o.Startup = svcinst.StartDelayed
 	}
 	portGiven := false
 	fs.Visit(func(f *flag.Flag) { portGiven = portGiven || f.Name == "port" })
@@ -255,9 +264,10 @@ func cliInstall(args []string, pause *bool) int {
 	}
 
 	fmt.Printf("winflowd %s - setup\n", version)
-	fmt.Printf("  Source name : %s\n  Source ID   : %d\n  Interfaces  : %s\n  Collector   : %s:%d (%s)\n  Folder      : %s\n  Data/logs   : %s\n\n",
+	fmt.Printf("  %s\n  Source name : %s\n  Source ID   : %d\n  Interfaces  : %s\n  Collector   : %s:%d (%s)\n  Startup     : %s\n  Folder      : %s\n  Data/logs   : %s\n\n",
+		ex.Status(),
 		o.SourceName, o.SourceID, strings.Join(append([]string{o.Interface}, o.Extra...), ", "),
-		o.Server, o.Port, o.Protocol, ex.Paths.InstallDir, ex.Paths.DataRoot)
+		o.Server, o.Port, o.Protocol, svcinst.StartTypeName(o.Startup), ex.Paths.InstallDir, ex.Paths.DataRoot)
 	warnings, err := Install(o, func(s string) { fmt.Println("  " + s) })
 	for _, w := range warnings {
 		fmt.Println("WARNING:", w)
@@ -280,8 +290,14 @@ func cliUninstall(args []string, pause *bool) int {
 	if *quiet {
 		*pause = false
 	}
-	if !detectExisting().Installed {
-		fmt.Println("winflowd is not installed.")
+	ex := detectExisting()
+	if !ex.AnyTrace() {
+		fmt.Println("winflowd is not installed; nothing to remove.")
+		return 0
+	}
+	fmt.Println(ex.Status())
+	if !ex.Installed() && !ex.HasDriver && ex.HasData && !*purge {
+		fmt.Printf("Only data and logs remain in %s; use /purge to delete them.\n", ex.Paths.DataRoot)
 		return 0
 	}
 	if err := Uninstall(*purge, func(s string) { fmt.Println("  " + s) }); err != nil {
@@ -294,7 +310,7 @@ func cliUninstall(args []string, pause *bool) int {
 // setupOptions lists the command-line options so that Windows-style
 // "/server x", "/port:2055" and "/SILENT" work as well as "-server x".
 func setupOptions() []string {
-	k := []string{"server", "port", "protocol", "source-name", "source-id", "interface", "extra", "help", "h"}
+	k := []string{"server", "port", "protocol", "source-name", "source-id", "interface", "extra", "startup", "help", "h"}
 	for _, b := range []string{"no-start", "delayed-start", "quiet", "silent", "purge", "gui"} {
 		k = append(k, cliargs.Bool(b)...)
 	}

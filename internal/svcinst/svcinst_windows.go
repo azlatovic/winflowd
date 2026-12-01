@@ -6,6 +6,7 @@ package svcinst
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -34,10 +35,85 @@ func Exists() bool {
 	return true
 }
 
-// Install registers (or re-registers) the service as Automatic (or
-// Automatic, Delayed Start) with automatic restart on failure. args are
-// passed to exe on start.
-func Install(exe string, delayed bool, args ...string) error {
+// Startup types, as in services.msc.
+const (
+	StartAuto    = "auto"    // Automatic
+	StartDelayed = "delayed" // Automatic (Delayed Start)
+	StartManual  = "manual"  // Manual: does not start with Windows
+)
+
+// NormalizeStartType maps user spellings to StartAuto / StartDelayed / StartManual.
+func NormalizeStartType(s string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "auto", "automatic":
+		return StartAuto, nil
+	case "delayed", "delayed-auto", "automatic-delayed", "delayed-start":
+		return StartDelayed, nil
+	case "manual", "demand":
+		return StartManual, nil
+	}
+	return "", fmt.Errorf("unknown startup type %q (use auto, delayed or manual)", s)
+}
+
+// StartTypeName is the services.msc name of a startup type.
+func StartTypeName(t string) string {
+	switch t {
+	case StartDelayed:
+		return "Automatic (Delayed Start)"
+	case StartManual:
+		return "Manual"
+	}
+	return "Automatic"
+}
+
+// CurrentStartType reports the startup type of the installed service.
+func CurrentStartType() (string, bool) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return "", false
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(Name)
+	if err != nil {
+		return "", false
+	}
+	defer s.Close()
+	c, err := s.Config()
+	if err != nil {
+		return "", false
+	}
+	switch {
+	case c.StartType == mgr.StartManual || c.StartType == mgr.StartDisabled:
+		return StartManual, true
+	case c.DelayedAutoStart:
+		return StartDelayed, true
+	}
+	return StartAuto, true
+}
+
+// DriverImagePath returns the binary path of a driver service (e.g. "WinDivert").
+func DriverImagePath(name string) (string, bool) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return "", false
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(name)
+	if err != nil {
+		return "", false
+	}
+	defer s.Close()
+	c, err := s.Config()
+	if err != nil {
+		return "", true
+	}
+	return c.BinaryPathName, true
+}
+
+// Install registers (or re-registers) the service with the given startup
+// type (StartAuto, StartDelayed or StartManual) and automatic restart on
+// failure. args are passed to exe on start.
+func Install(exe string, startType string, args ...string) error {
 	m, err := mgr.Connect()
 	if err != nil {
 		return fmt.Errorf("connect to service manager (run as Administrator): %w", err)
@@ -47,9 +123,12 @@ func Install(exe string, delayed bool, args ...string) error {
 		DisplayName:      DisplayName,
 		Description:      Description,
 		StartType:        mgr.StartAutomatic,
-		DelayedAutoStart: delayed,
+		DelayedAutoStart: startType == StartDelayed,
 		Dependencies:     []string{"BFE"}, // WinDivert needs the Base Filtering Engine
 		ErrorControl:     mgr.ErrorNormal,
+	}
+	if startType == StartManual {
+		cfg.StartType = mgr.StartManual
 	}
 	s, err := m.OpenService(Name)
 	if err == nil { // update existing registration

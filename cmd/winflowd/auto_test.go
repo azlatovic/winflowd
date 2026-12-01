@@ -68,14 +68,14 @@ func TestAutoInterfaceFollowsDefaultRoute(t *testing.T) {
 		return &fakeSource{ifIndex: idx, sport: uint16(1000 + idx), stop: make(chan struct{})},
 			[]LiveInfo{{FriendlyName: name, IfIndex: idx}}, "ip", nil
 	}
-	defaultIfIndexFn = func() (uint32, string, error) {
+	wantedIfIndexesFn = func([]string) ([]uint32, error) {
 		idx := route.Load()
 		if idx == 0 {
-			return 0, "", errNoDefaultRoute
+			return nil, errNoDefaultRoute
 		}
-		return idx, "x", nil
+		return []uint32{idx}, nil
 	}
-	defer func() { openLiveFn, defaultIfIndexFn = openLive, defaultIfIndex }()
+	defer func() { openLiveFn, wantedIfIndexesFn = openLive, wantedIfIndexes }()
 
 	dir := t.TempDir()
 	c := config.Default()

@@ -47,7 +47,6 @@ const (
 	productName = "winflowd NetFlow exporter"
 	publisher   = "winflowd project"
 	uninstKey   = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\winflowd`
-	setupName   = "winflowd-setup.exe"
 )
 
 // projectURL is shown in Programs and Features; set at build time with
@@ -63,21 +62,9 @@ type Options struct {
 	Server       string
 	Protocol     string // netflow9 / netflow5
 	Port         int
-	StartService bool
-	DelayedStart bool // Automatic (Delayed Start) instead of Automatic
+	StartService bool   // start the service right after installation
+	Startup      string // svcinst.StartAuto / StartDelayed / StartManual
 }
-
-// Paths used by the installation.
-type Paths struct {
-	InstallDir string // C:\Program Files\winflowd
-	DataRoot   string // C:\ProgramData\winflowd
-}
-
-func (p Paths) Exe() string   { return filepath.Join(p.InstallDir, "winflowd.exe") }
-func (p Paths) Setup() string { return filepath.Join(p.InstallDir, setupName) }
-func (p Paths) INI() string   { return filepath.Join(p.InstallDir, "winflowd.ini") }
-func (p Paths) Data() string  { return filepath.Join(p.DataRoot, "data") }
-func (p Paths) Logs() string  { return filepath.Join(p.DataRoot, "logs") }
 
 func defaultPaths() Paths {
 	pf, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
@@ -94,32 +81,44 @@ func defaultPaths() Paths {
 	return Paths{InstallDir: filepath.Join(pf, "winflowd"), DataRoot: filepath.Join(pd, "winflowd")}
 }
 
-// Existing describes a previous installation, if any.
-type Existing struct {
-	Installed bool
-	Version   string
-	Paths     Paths
-	Config    config.Config
-	HasConfig bool
+func dirExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
 }
 
 func detectExisting() Existing {
-	e := Existing{Paths: defaultPaths(), Config: config.Default()}
+	e := Existing{Paths: defaultPaths(), Config: config.Default(), StartType: svcinst.StartAuto}
 	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, uninstKey, registry.QUERY_VALUE); err == nil {
-		e.Installed = true
+		e.HasRegistry = true
 		e.Version, _, _ = k.GetStringValue("DisplayVersion")
 		if loc, _, err := k.GetStringValue("InstallLocation"); err == nil && loc != "" {
 			e.Paths.InstallDir = loc
 		}
 		k.Close()
 	}
-	if svcinst.Exists() {
-		e.Installed = true
+	if t, ok := svcinst.CurrentStartType(); ok {
+		e.HasService, e.StartType = true, t
 	}
-	if _, err := os.Stat(e.Paths.INI()); err == nil {
+	e.HasFiles = fileExists(e.Paths.Exe()) || fileExists(e.Paths.INI())
+	if fileExists(e.Paths.INI()) {
 		c := config.Default()
 		if config.Load(e.Paths.INI(), &c) == nil {
 			e.Config, e.HasConfig = c, true
+		}
+	}
+	// The WinDivert driver is ours only if it was loaded from our folder;
+	// another program may use its own copy.
+	if img, ok := svcinst.DriverImagePath("WinDivert"); ok {
+		e.HasDriver = strings.Contains(strings.ToLower(img), strings.ToLower(e.Paths.InstallDir)+`\`)
+	}
+	for _, d := range e.dataDirs() {
+		if d != "" && dirExists(d) {
+			e.HasData = true
 		}
 	}
 	return e
@@ -237,8 +236,11 @@ func Install(o Options, progress func(string)) (warnings []string, err error) {
 		return nil, fmt.Errorf("writing configuration: %w", err)
 	}
 
-	progress("Registering the service (" + startTypeName(o.DelayedStart) + ")...")
-	if err := svcinst.Install(p.Exe(), o.DelayedStart, "-c", p.INI()); err != nil {
+	if o.Startup == "" {
+		o.Startup = svcinst.StartAuto
+	}
+	progress("Registering the service (startup type " + svcinst.StartTypeName(o.Startup) + ")...")
+	if err := svcinst.Install(p.Exe(), o.Startup, "-c", p.INI()); err != nil {
 		return nil, err
 	}
 
@@ -277,7 +279,7 @@ func writeUninstallEntry(p Paths) error {
 		"InstallLocation":      p.InstallDir,
 		"DisplayIcon":          p.Exe(),
 		"UninstallString":      setup + " uninstall -gui",
-		"QuietUninstallString": setup + " uninstall -quiet",
+		"QuietUninstallString": setup + " uninstall -silent",
 		"ModifyPath":           setup,
 		"InstallDate":          time.Now().Format("20060102"),
 		"Comments":             "Data: " + p.DataRoot,
@@ -303,15 +305,23 @@ func Uninstall(purge bool, progress func(string)) error {
 	ex := detectExisting()
 	p := ex.Paths
 
-	progress("Stopping and removing the service...")
-	if err := svcinst.Remove(); err != nil {
-		return fmt.Errorf("removing the service: %w", err)
+	if ex.HasService {
+		progress("Stopping and removing the service...")
+		if err := svcinst.Remove(); err != nil {
+			return fmt.Errorf("removing the service: %w", err)
+		}
 	}
-	progress("Removing the WinDivert driver...")
-	if err := svcinst.RemoveDriver("WinDivert"); err != nil {
-		progress("The WinDivert driver is in use by another program or already removed; its files will be deleted after a reboot.")
+	if ex.HasDriver {
+		progress("Removing the WinDivert driver...")
+		if err := svcinst.RemoveDriver("WinDivert"); err != nil {
+			progress("The WinDivert driver is still in use; it is removed after a reboot.")
+		}
+	} else if _, ok := svcinst.DriverImagePath("WinDivert"); ok {
+		progress("A WinDivert driver from another program was found and left in place.")
 	}
-	progress("Deleting files from " + p.InstallDir + "...")
+	if dirExists(p.InstallDir) {
+		progress("Deleting files from " + p.InstallDir + "...")
+	}
 	self, _ := os.Executable()
 	entries, _ := os.ReadDir(p.InstallDir)
 	for _, e := range entries {
@@ -328,20 +338,18 @@ func Uninstall(purge bool, progress func(string)) error {
 			}
 		}
 	}
-	registry.DeleteKey(registry.LOCAL_MACHINE, uninstKey)
+	if ex.HasRegistry {
+		registry.DeleteKey(registry.LOCAL_MACHINE, uninstKey)
+	}
 
-	if purge {
+	if purge && ex.HasData {
 		progress("Deleting data and logs from " + p.DataRoot + "...")
-		dirs := []string{p.DataRoot}
-		if ex.HasConfig { // also custom locations from the ini
-			dirs = append(dirs, ex.Config.DataDir, ex.Config.LogDir)
-		}
-		for _, d := range dirs {
+		for _, d := range ex.dataDirs() {
 			if d != "" && isSafeToPurge(d) {
-				os.RemoveAll(d)
+				os.RemoveAll(d) // setup.log may stay if it is open (silent mode)
 			}
 		}
-	} else {
+	} else if ex.HasData {
 		progress("Data and logs were kept in " + p.DataRoot)
 	}
 
@@ -442,11 +450,4 @@ func checkStartup(p Paths, wait time.Duration) string {
 		return "the service started, but no log has been written yet (" + logFile + ")"
 	}
 	return ""
-}
-
-func startTypeName(delayed bool) string {
-	if delayed {
-		return "Automatic, Delayed Start"
-	}
-	return "Automatic"
 }

@@ -32,8 +32,8 @@ var version = "dev" // set at build time: -ldflags "-X main.version=..."
 
 // Indirections so tests can simulate interfaces and route changes.
 var (
-	openLiveFn       = openLive
-	defaultIfIndexFn = defaultIfIndex
+	openLiveFn        = openLive
+	wantedIfIndexesFn = wantedIfIndexes
 )
 
 type options struct {
@@ -505,7 +505,14 @@ func run(ctx context.Context, c *config.Config, o options) error {
 		r.src.Close()
 	}
 	cur := startReader(src, dec)
-	curIf := ifs[0].IfIndex
+	ifIndexes := func(l []LiveInfo) []uint32 {
+		out := make([]uint32, len(l))
+		for i, x := range l {
+			out[i] = x.IfIndex
+		}
+		return out
+	}
+	curIdx := ifIndexes(ifs)
 
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -515,11 +522,12 @@ func run(ctx context.Context, c *config.Config, o options) error {
 		defer st.Stop()
 		statsC = st.C
 	}
-	if c.AutoInterface() {
-		rt := time.NewTicker(c.RouteCheck)
-		defer rt.Stop()
-		routeC = rt.C
-	}
+	// Re-check the interfaces periodically: "auto" follows the default route,
+	// and interfaces that were missing at start (e.g. a USB adapter) are
+	// added when they appear.
+	rt := time.NewTicker(c.RouteCheck)
+	defer rt.Stop()
+	routeC = rt.C
 	finish := func(err error) error {
 		stopReader(cur)
 		for done := false; !done; {
@@ -553,28 +561,46 @@ func run(ctx context.Context, c *config.Config, o options) error {
 		case <-statsC:
 			logStats()
 		case <-routeC:
-			idx, name, err := defaultIfIndexFn()
-			if err != nil || idx == curIf {
-				continue // no route right now (keep the last one) or unchanged
+			want, err := wantedIfIndexesFn(c.Interfaces)
+			if err != nil || sameSet(want, curIdx) {
+				continue // nothing to capture right now (keep the last set) or unchanged
 			}
-			log.Printf("interface auto: default route moved to %q (ifIndex %d), switching capture", name, idx)
 			stopReader(cur)
 			nsrc, nifs, nfilter, err := openLiveFn(c.Interfaces, c.IPv6, c.BPF)
 			if err != nil {
-				log.Printf("interface auto: %v - staying on the previous interface", err)
+				log.Printf("interfaces: %v - staying on the previous interfaces", err)
 				if nsrc, nifs, nfilter, err = openLiveFn(ifaceNames(ifs), c.IPv6, c.BPF); err != nil {
 					return finish(err)
 				}
+			} else {
+				log.Printf("interfaces changed (default route or adapters): switching capture")
 			}
 			ndec, _ := NewDecoder(nsrc.LinkType())
 			src, ifs, filter = nsrc, nifs, nfilter
 			for _, i := range ifs {
 				ifNames[i.IfIndex] = i.FriendlyName
 			}
-			cur, curIf, defaultIf = startReader(src, ndec), ifs[0].IfIndex, ifs[0].IfIndex
-			logCapture(ifs, filter, true)
+			cur, curIdx, defaultIf = startReader(src, ndec), ifIndexes(ifs), ifs[0].IfIndex
+			logCapture(ifs, filter, c.AutoInterface())
 		}
 	}
+}
+
+// sameSet reports whether a and b contain the same interface indexes.
+func sameSet(a, b []uint32) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	m := map[uint32]bool{}
+	for _, x := range a {
+		m[x] = true
+	}
+	for _, x := range b {
+		if !m[x] {
+			return false
+		}
+	}
+	return true
 }
 
 func logCapture(ifs []LiveInfo, filter string, auto bool) {

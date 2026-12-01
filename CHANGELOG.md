@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.0.2
+
+- Installer window reorganised: the action (install/update or uninstall) comes
+  first with its own options; the required collector and protocol head the settings.
+- Service startup type: Automatic, Automatic (delayed start) or Manual
+  (`/startup auto|delayed|manual`), separate from "start the service now".
+  Updates keep the existing startup type.
+- Source ID and source name explained in the window; Source ID comes first.
+- Partial installations and leftovers are detected and can be uninstalled
+  (GUI and CLI). The WinDivert driver is removed only if it is winflowd's own.
+- Quiet uninstall from Programs and Features uses `/silent`.
+- Disconnected physical adapters (Ethernet, Wi-Fi) can be selected; capture is
+  by ifIndex, so their traffic is seen as soon as they connect. An interface that
+  is not present does not block the others; it is added when it appears.
+
+## 1.0.1
+
+- Version information in `winflowd.exe` and `winflowd-setup.exe`
+  (Properties → Details: product name, version, description, copyright).
+- Code signing policy (`CODE_SIGNING.md`) for the SignPath Foundation program.
+- Installer states clearly that it installs a service and the WinDivert driver.
+- CI: Windows checks run after the build; `build.sh` is started with `sh`.
+
 ## 1.0.0 - first public release
 
 - Flow export: **NetFlow v9**, **IPFIX** (RFC 7011) and **NetFlow v5**, over UDP.

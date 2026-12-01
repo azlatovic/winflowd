@@ -27,3 +27,28 @@ func TestFind(t *testing.T) {
 		t.Error("unknown IP should fail")
 	}
 }
+
+func TestSelectable(t *testing.T) {
+	ip := []netip.Addr{netip.MustParseAddr("192.168.1.10")}
+	cases := []struct {
+		a    Adapter
+		want bool
+	}{
+		{Adapter{Name: "Ethernet", Up: true, IPs: ip, Type: 6}, true},
+		{Adapter{Name: "Ethernet", Description: "Intel(R) Ethernet I219-V", Type: 6}, true}, // disconnected physical
+		{Adapter{Name: "Wi-Fi", Description: "Intel(R) Wi-Fi 6 AX200", Type: 71}, true},     // disconnected Wi-Fi
+		{Adapter{Name: "Local Area Connection* 1", Description: "Microsoft Wi-Fi Direct Virtual Adapter", Type: 71}, false},
+		{Adapter{Name: "Bluetooth Network Connection", Description: "Bluetooth Device (Personal Area Network)", Type: 6}, false},
+		{Adapter{Name: "isatap", Type: 131}, false},               // tunnel, down
+		{Adapter{Name: "VPN", Up: true, IPs: ip, Type: 53}, true}, // connected virtual
+		{Adapter{Name: "Loopback Pseudo-Interface 1", Up: true, Loopback: true, IPs: ip, Type: 24}, false},
+	}
+	for _, c := range cases {
+		if got := c.a.Selectable(); got != c.want {
+			t.Errorf("%s (%s): Selectable = %v, want %v", c.a.Name, c.a.Description, got, c.want)
+		}
+	}
+	if l := (Adapter{Name: "Ethernet", Type: 6}).Label(); l != "Ethernet  (disconnected)" {
+		t.Errorf("label %q", l)
+	}
+}

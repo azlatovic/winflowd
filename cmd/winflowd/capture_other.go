@@ -15,4 +15,4 @@ func openLive([]string, bool, string) (PacketSource, []LiveInfo, string, error) 
 	return nil, nil, "", errNoLive
 }
 
-func defaultIfIndex() (uint32, string, error) { return 0, "", errNoLive }
+func wantedIfIndexes([]string) ([]uint32, error) { return nil, errNoLive }

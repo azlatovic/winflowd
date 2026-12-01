@@ -6,23 +6,29 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/lxn/walk"
 	. "github.com/lxn/walk/declarative"
+	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
 
 	"winflowd/internal/config"
+	"winflowd/internal/svcinst"
 	"winflowd/internal/winif"
 )
 
 var (
 	protocols   = []string{"NetFlow v9", "IPFIX", "NetFlow v5"}
 	protocolIDs = []string{"netflow9", "ipfix", "netflow5"}
+
+	startupNames = []string{"Automatic", "Automatic (delayed start)", "Manual (does not start with Windows)"}
+	startupIDs   = []string{svcinst.StartAuto, svcinst.StartDelayed, svcinst.StartManual}
 )
 
-func protoIndex(p string) int {
-	for i, id := range protocolIDs {
-		if id == p {
+func indexOf(list []string, v string) int {
+	for i, x := range list {
+		if x == v {
 			return i
 		}
 	}
@@ -52,10 +58,10 @@ func cliCommand(o Options, uninstall, purge bool) string {
 	}
 	parts := []string{"winflowd-setup.exe", "install",
 		"/server", q(server),
-		"/port", strconv.Itoa(o.Port),
 		"/protocol", o.Protocol,
-		"/source-name", q(o.SourceName),
+		"/port", strconv.Itoa(o.Port),
 		"/source-id", strconv.FormatUint(uint64(o.SourceID), 10),
+		"/source-name", q(o.SourceName),
 	}
 	if o.Interface != "" {
 		parts = append(parts, "/interface", q(o.Interface))
@@ -63,8 +69,8 @@ func cliCommand(o Options, uninstall, purge bool) string {
 	if len(o.Extra) > 0 {
 		parts = append(parts, "/extra", q(strings.Join(o.Extra, ",")))
 	}
-	if o.DelayedStart {
-		parts = append(parts, "/delayed-start")
+	if o.Startup != "" && o.Startup != svcinst.StartAuto {
+		parts = append(parts, "/startup", o.Startup)
 	}
 	if !o.StartService {
 		parts = append(parts, "/no-start")
@@ -118,33 +124,6 @@ func runGUI(uninstallMode bool) {
 		comboIndex = 0
 	}
 
-	var (
-		mw                     *walk.MainWindow
-		rbInstall, rbUninstall *walk.RadioButton
-		settingsBox, uninstBox *walk.GroupBox
-		leSource, leServer     *walk.LineEdit
-		leCLI                  *walk.LineEdit
-		cbIface, cbProto       *walk.ComboBox
-		nePort, neSourceID     *walk.NumberEdit
-		chkStart, chkPurge     *walk.CheckBox
-		chkDelayed             *walk.CheckBox
-		status                 *walk.TextLabel
-		btnRun, btnClose       *walk.PushButton
-		extraChecks            = make([]*walk.CheckBox, len(adapters))
-	)
-
-	extraWidgets := []Widget{}
-	for i := range adapters {
-		extraWidgets = append(extraWidgets, CheckBox{AssignTo: &extraChecks[i], Text: labels[i], Checked: extraSel[i]})
-	}
-	if len(adapters) <= 1 {
-		extraWidgets = append(extraWidgets, Label{Text: "(no other active interfaces)"})
-	}
-
-	installedText := "winflowd is not installed."
-	if ex.Installed {
-		installedText = fmt.Sprintf("Installed version: %s  (%s)", orDash(ex.Version), ex.Paths.InstallDir)
-	}
 	source := ex.Config.SourceName
 	if source == "" {
 		source = config.Hostname()
@@ -153,17 +132,58 @@ func runGUI(uninstallMode bool) {
 	if port == 0 || !ex.HasConfig {
 		port = config.DefaultPortFor(ex.Config.Protocol)
 	}
+	// Only leftovers (data, driver) but no program: preselect purging them.
+	onlyLeftovers := !ex.Installed() && ex.AnyTrace()
+
+	var (
+		mw                      *walk.MainWindow
+		rbInstall, rbUninstall  *walk.RadioButton
+		installOpts, uninstOpts *walk.Composite
+		settingsBox             *walk.GroupBox
+		cbStartup, cbIface      *walk.ComboBox
+		cbProto                 *walk.ComboBox
+		chkStartNow, chkPurge   *walk.CheckBox
+		leServer, leSource      *walk.LineEdit
+		leCLI                   *walk.LineEdit
+		nePort, neSourceID      *walk.NumberEdit
+		status                  *walk.TextLabel
+		btnRun, btnClose        *walk.PushButton
+		extraChecks             = make([]*walk.CheckBox, len(adapters))
+	)
+
+	// Additional interfaces: a short scrollable list of check boxes, or a
+	// plain note in one line when there is only one adapter.
+	var extraList Widget = Label{Text: "(no other active interfaces)"}
+	if len(adapters) > 1 {
+		boxes := []Widget{}
+		for i := range adapters {
+			boxes = append(boxes, CheckBox{AssignTo: &extraChecks[i], Text: labels[i], Checked: extraSel[i]})
+		}
+		// All interfaces visible at once; only an unusually long list scrolls.
+		list := VBox{MarginsZero: true, Alignment: AlignHNearVNear}
+		if len(adapters) > 8 {
+			extraList = ScrollView{
+				HorizontalFixed: true,
+				MinSize:         Size{Height: 8 * 26},
+				MaxSize:         Size{Height: 8 * 26},
+				Layout:          list,
+				Children:        boxes,
+			}
+		} else {
+			extraList = Composite{Layout: list, Children: boxes}
+		}
+	}
 
 	// options reads the current form state.
 	options := func() Options {
 		o := Options{
-			SourceName:   strings.TrimSpace(leSource.Text()),
-			SourceID:     uint32(neSourceID.Value()),
 			Server:       strings.TrimSpace(leServer.Text()),
-			Port:         int(nePort.Value()),
 			Protocol:     protocolIDs[max(cbProto.CurrentIndex(), 0)],
-			StartService: chkStart.Checked(),
-			DelayedStart: chkDelayed.Checked(),
+			Port:         int(nePort.Value()),
+			SourceID:     uint32(neSourceID.Value()),
+			SourceName:   strings.TrimSpace(leSource.Text()),
+			Startup:      startupIDs[max(cbStartup.CurrentIndex(), 0)],
+			StartService: chkStartNow.Checked(),
 		}
 		p := cbIface.CurrentIndex() - 1 // -1 = Automatic
 		if p >= 0 && p < len(adapters) {
@@ -178,44 +198,61 @@ func runGUI(uninstallMode bool) {
 		}
 		return o
 	}
+	ready := func() bool {
+		return leCLI != nil && leServer != nil && leSource != nil && nePort != nil && neSourceID != nil &&
+			cbProto != nil && cbIface != nil && cbStartup != nil && chkStartNow != nil && chkPurge != nil &&
+			rbUninstall != nil && settingsBox != nil && installOpts != nil && uninstOpts != nil && btnRun != nil
+	}
 	updateCLI := func() {
-		if leCLI == nil || leSource == nil || neSourceID == nil || leServer == nil || nePort == nil || cbProto == nil ||
-			cbIface == nil || chkStart == nil || chkDelayed == nil || chkPurge == nil || rbUninstall == nil {
-			return // still being created
+		if ready() {
+			leCLI.SetText(cliCommand(options(), rbUninstall.Checked(), chkPurge.Checked()))
 		}
-		leCLI.SetText(cliCommand(options(), rbUninstall.Checked(), chkPurge.Checked()))
 	}
 	updateMode := func() {
-		if rbUninstall == nil || settingsBox == nil || uninstBox == nil || btnRun == nil {
-			return // still being created
+		if !ready() {
+			return // event fired while the window is still being created
 		}
+		// The radio buttons live in separate columns (separate groups), so
+		// Windows does not make them exclusive: Uninstall wins, Install follows.
 		un := rbUninstall.Checked()
+		if rbInstall.Checked() == un {
+			rbInstall.SetChecked(!un)
+		}
+		installOpts.SetEnabled(!un)
 		settingsBox.SetEnabled(!un)
-		uninstBox.SetEnabled(un)
-		if un {
+		uninstOpts.SetEnabled(un)
+		switch {
+		case un:
 			btnRun.SetText("Uninstall")
-		} else if ex.Installed {
+		case ex.Complete():
 			btnRun.SetText("Update")
-		} else {
+		default:
 			btnRun.SetText("Install")
 		}
 		updateCLI()
 	}
+	setAction := func(uninstall bool) {
+		if rbInstall == nil || rbUninstall == nil {
+			return
+		}
+		rbUninstall.SetChecked(uninstall)
+		rbInstall.SetChecked(!uninstall)
+		updateMode()
+	}
 	syncExtra := func() {
 		if cbIface == nil {
-			return // event fired while the window is still being created
+			return
 		}
 		p := cbIface.CurrentIndex() - 1
 		for i, cb := range extraChecks {
 			if cb == nil {
 				continue
 			}
+			// The primary interface is not offered again as an additional one.
 			if i == p {
 				cb.SetChecked(false)
-				cb.SetEnabled(false)
-			} else {
-				cb.SetEnabled(true)
 			}
+			cb.SetVisible(i != p)
 		}
 		updateCLI()
 	}
@@ -223,10 +260,11 @@ func runGUI(uninstallMode bool) {
 		btnRun.SetEnabled(!busy)
 		btnClose.SetEnabled(!busy)
 		rbInstall.SetEnabled(!busy)
-		rbUninstall.SetEnabled(!busy && ex.Installed)
+		rbUninstall.SetEnabled(!busy && ex.AnyTrace())
 		if busy {
+			installOpts.SetEnabled(false)
+			uninstOpts.SetEnabled(false)
 			settingsBox.SetEnabled(false)
-			uninstBox.SetEnabled(false)
 		} else {
 			updateMode()
 		}
@@ -237,21 +275,24 @@ func runGUI(uninstallMode bool) {
 
 	doInstall := func() {
 		o := options()
+		fail := func(msg string, focus walk.Widget) {
+			walk.MsgBox(mw, "winflowd", msg, walk.MsgBoxIconWarning)
+			if focus != nil {
+				focus.SetFocus()
+			}
+		}
 		switch {
 		case o.Server == "":
-			walk.MsgBox(mw, "winflowd", "Enter the NetFlow collector (IP address or FQDN).", walk.MsgBoxIconWarning)
+			fail("Enter the NetFlow collector (IP address or FQDN).", leServer)
 			return
 		case !config.ValidHost(o.Server):
-			walk.MsgBox(mw, "winflowd", fmt.Sprintf("%q is not a valid IP address or FQDN.", o.Server), walk.MsgBoxIconWarning)
-			return
-		case o.SourceName == "" || strings.ContainsAny(o.SourceName, ",;#\"\r\n"):
-			walk.MsgBox(mw, "winflowd", "The source name must not be empty or contain , ; # \" characters.", walk.MsgBoxIconWarning)
+			fail(fmt.Sprintf("%q is not a valid IP address or FQDN.", o.Server), leServer)
 			return
 		case o.Protocol == "netflow5" && o.SourceID > 255:
-			walk.MsgBox(mw, "winflowd", "With NetFlow v5 the Source ID is sent as Engine ID and must be 0-255.", walk.MsgBoxIconWarning)
+			fail("With NetFlow v5 the Source ID is sent as Engine ID and must be 0-255.", neSourceID)
 			return
-		case o.Interface == "":
-			walk.MsgBox(mw, "winflowd", "Select a network interface.", walk.MsgBoxIconWarning)
+		case o.SourceName == "" || strings.ContainsAny(o.SourceName, ",;#\"\r\n"):
+			fail("The source name must not be empty or contain , ; # \" characters.", leSource)
 			return
 		}
 		setBusy(true)
@@ -264,7 +305,7 @@ func runGUI(uninstallMode bool) {
 					walk.MsgBox(mw, "winflowd", "Installation failed:\n\n"+err.Error(), walk.MsgBoxIconError)
 					return
 				}
-				msg := "winflowd is installed as a service (" + startTypeName(o.DelayedStart) + ").\n\n" +
+				msg := "winflowd is installed as a service (startup type " + svcinst.StartTypeName(o.Startup) + ").\n\n" +
 					"Program: " + ex.Paths.InstallDir + "\n" +
 					"Configuration: " + ex.Paths.INI() + "\n" +
 					"Data and logs: " + ex.Paths.DataRoot
@@ -302,73 +343,85 @@ func runGUI(uninstallMode bool) {
 		}()
 	}
 
+	muted := walk.RGB(110, 110, 110)
+	hint := func(text string) Widget {
+		return TextLabel{Text: text, TextColor: muted, Font: Font{PointSize: 8}}
+	}
+
 	err := MainWindow{
 		AssignTo: &mw,
 		Title:    "winflowd " + version + " Setup",
-		MinSize:  Size{Width: 640, Height: 600},
-		Size:     Size{Width: 720, Height: 680},
-		Layout:   VBox{},
+		MinSize:  Size{Width: 660, Height: 640},
+		Size:     Size{Width: 740, Height: 720},
+		Layout:   VBox{Alignment: AlignHNearVNear},
 		Children: []Widget{
 			Label{Text: "winflowd - NetFlow exporter for Windows", Font: Font{PointSize: 12, Bold: true}},
-			Label{Text: installedText},
+			TextLabel{Text: ex.Status()},
 			Composite{
-				Layout: HBox{MarginsZero: true},
+				Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
 				Children: []Widget{
-					Label{Text: "Installs the program, the Windows service \"winflowd\" and the WinDivert 2.2 packet capture driver (sniff-only)."},
+					TextLabel{Text: "Installs the program, the Windows service \"winflowd\" and the WinDivert 2.2 packet capture driver (sniff-only)."},
 					LinkLabel{Text: `<a href="https://reqrypt.org/windivert.html">more</a>`,
 						OnLinkActivated: func(l *walk.LinkLabelLink) { openURL(l.URL()) }},
-					HSpacer{},
 				},
 			},
+
 			GroupBox{
 				Title:  "Action",
-				Layout: HBox{},
+				Layout: HBox{Alignment: AlignHNearVNear, Spacing: 48},
 				Children: []Widget{
-					RadioButtonGroup{Buttons: []RadioButton{
-						{AssignTo: &rbInstall, Text: "Install / update", OnClicked: func() { updateMode() }},
-						{AssignTo: &rbUninstall, Text: "Uninstall", OnClicked: func() { updateMode() }},
-					}},
+					Composite{
+						Layout: VBox{MarginsZero: true, Alignment: AlignHNearVNear},
+						Children: []Widget{
+							RadioButtonGroup{Buttons: []RadioButton{
+								{AssignTo: &rbInstall, Text: "Install / update", OnClicked: func() { setAction(false) }},
+							}},
+							Composite{
+								AssignTo: &installOpts,
+								Layout:   VBox{Margins: Margins{Left: 24}, Alignment: AlignHNearVNear},
+								Children: []Widget{
+									Label{Text: "Startup type:"},
+									ComboBox{AssignTo: &cbStartup, Model: startupNames, CurrentIndex: indexOf(startupIDs, ex.StartType),
+										OnCurrentIndexChanged: func() { updateCLI() }},
+									CheckBox{AssignTo: &chkStartNow, Text: "Start the service now", Checked: true},
+								},
+							},
+						},
+					},
+					Composite{
+						Layout: VBox{MarginsZero: true, Alignment: AlignHNearVNear},
+						Children: []Widget{
+							RadioButtonGroup{Buttons: []RadioButton{
+								{AssignTo: &rbUninstall, Text: "Uninstall", OnClicked: func() { setAction(true) }},
+							}},
+							Composite{
+								AssignTo: &uninstOpts,
+								Layout:   VBox{Margins: Margins{Left: 24}, Alignment: AlignHNearVNear},
+								Children: []Widget{
+									CheckBox{AssignTo: &chkPurge, Checked: onlyLeftovers, Text: "Also delete local data and logs"},
+									hint("    " + ex.Paths.DataRoot),
+								},
+							},
+						},
+					},
 					HSpacer{},
 				},
 			},
+
 			GroupBox{
 				AssignTo: &settingsBox,
 				Title:    "Settings",
-				Layout:   Grid{Columns: 2},
+				Layout:   Grid{Columns: 2, Alignment: AlignHNearVCenter},
 				Children: []Widget{
-					Label{Text: "Source name:"},
-					LineEdit{AssignTo: &leSource, Text: source},
+					Label{Text: "NetFlow collector *"},
+					left(LineEdit{AssignTo: &leServer, Text: ex.Config.Server, CueBanner: "IP address or FQDN",
+						MinSize: Size{Width: 240}, MaxSize: Size{Width: 240}}),
 
-					Label{Text: "Source ID:"},
+					Label{Text: "Protocol / port *"},
 					Composite{
-						Layout: HBox{MarginsZero: true},
+						Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
 						Children: []Widget{
-							NumberEdit{AssignTo: &neSourceID, Value: float64(ex.Config.SourceID), MinValue: 0, MaxValue: 4294967295, Decimals: 0, MaxSize: Size{Width: 110}},
-							Label{Text: "Observation Domain ID for grouping in the collector (v9/IPFIX: 0-4294967295, v5: 0-255)"},
-							HSpacer{},
-						},
-					},
-
-					Label{Text: "Primary interface:"},
-					ComboBox{AssignTo: &cbIface, Model: comboItems, CurrentIndex: comboIndex,
-						OnCurrentIndexChanged: func() { syncExtra() }},
-
-					Label{Text: "Additional interfaces:"},
-					ScrollView{
-						MinSize:  Size{Height: 70},
-						MaxSize:  Size{Height: 110},
-						Layout:   VBox{MarginsZero: true},
-						Children: extraWidgets,
-					},
-
-					Label{Text: "NetFlow collector:"},
-					LineEdit{AssignTo: &leServer, Text: ex.Config.Server, CueBanner: "IP address or FQDN, e.g. graylog.example.local"},
-
-					Label{Text: "Protocol / port:"},
-					Composite{
-						Layout: HBox{MarginsZero: true},
-						Children: []Widget{
-							ComboBox{AssignTo: &cbProto, Model: protocols, CurrentIndex: protoIndex(ex.Config.Protocol),
+							ComboBox{AssignTo: &cbProto, Model: protocols, CurrentIndex: indexOf(protocolIDs, ex.Config.Protocol),
 								OnCurrentIndexChanged: func() {
 									// Switch between the usual ports (2055 NetFlow, 4739 IPFIX)
 									// unless the user has typed a different one.
@@ -379,42 +432,56 @@ func runGUI(uninstallMode bool) {
 									if cur == config.DefaultPort || cur == config.DefaultIPFIXPort {
 										nePort.SetValue(float64(config.DefaultPortFor(protocolIDs[max(cbProto.CurrentIndex(), 0)])))
 									}
+									updateCLI()
 								}},
 							Label{Text: "UDP port:"},
-							NumberEdit{AssignTo: &nePort, Value: float64(port), MinValue: 1, MaxValue: 65535, Decimals: 0, MaxSize: Size{Width: 80}},
+							NumberEdit{AssignTo: &nePort, Value: float64(port), MinValue: 1, MaxValue: 65535, Decimals: 0, MinSize: Size{Width: 55}, MaxSize: Size{Width: 55}},
 							HSpacer{},
 						},
 					},
+
+					VSpacer{ColumnSpan: 2, Size: 6},
+
+					Label{Text: "Source ID:"},
+					Composite{
+						Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
+						Children: []Widget{
+							NumberEdit{AssignTo: &neSourceID, Value: float64(ex.Config.SourceID), MinValue: 0, MaxValue: 4294967295, Decimals: 0,
+								MinSize: Size{Width: 90}, MaxSize: Size{Width: 90}},
+							HSpacer{},
+						},
+					},
+					Label{Text: ""},
+					hint("Sent with every flow, to group computers in the collector. Range 0-4294967295 (NetFlow v5: 0-255)."),
+
+					Label{Text: "Source name:"},
+					left(LineEdit{AssignTo: &leSource, Text: source, MinSize: Size{Width: 200}, MaxSize: Size{Width: 200}}),
+					Label{Text: ""},
+					hint("Stored in local data and logs only; not sent via NetFlow / IPFIX."),
+
+					Label{Text: "Primary interface:"},
+					left(ComboBox{AssignTo: &cbIface, Model: comboItems, CurrentIndex: comboIndex,
+						OnCurrentIndexChanged: func() { syncExtra() }}),
+
+					Label{Text: "Additional interfaces:", Alignment: AlignHNearVNear},
+					extraList,
+
+					VSpacer{ColumnSpan: 2, Size: 6},
 
 					Label{Text: "Install folder:"},
 					Label{Text: ex.Paths.InstallDir},
-
 					Label{Text: "Data and logs:"},
 					Label{Text: ex.Paths.DataRoot + "   (data kept for 24 h - change in winflowd.ini)"},
 
-					Label{Text: "Service:"},
-					Composite{
-						Layout: HBox{MarginsZero: true},
-						Children: []Widget{
-							CheckBox{AssignTo: &chkStart, Text: "Start after installation", Checked: true},
-							CheckBox{AssignTo: &chkDelayed, Text: "Delayed start", Checked: false},
-							HSpacer{},
-						},
-					},
+					Label{Text: ""},
+					hint("* required"),
 				},
 			},
-			GroupBox{
-				AssignTo: &uninstBox,
-				Title:    "Uninstall",
-				Layout:   VBox{},
-				Children: []Widget{
-					CheckBox{AssignTo: &chkPurge, Text: "Also delete locally stored data and logs (" + ex.Paths.DataRoot + ")"},
-				},
-			},
+
 			TextLabel{AssignTo: &status, Text: " ", MinSize: Size{Width: 400}},
 			VSpacer{},
 			Composite{
-				Layout: HBox{MarginsZero: true},
+				Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
 				Children: []Widget{
 					HSpacer{},
 					PushButton{AssignTo: &btnRun, Text: "Install", MinSize: Size{Width: 110}, OnClicked: func() {
@@ -446,11 +513,15 @@ func runGUI(uninstallMode bool) {
 		return
 	}
 
+	// Combo boxes as wide as their longest item, not the whole window.
+	fitCombo(cbStartup, startupNames)
+	fitCombo(cbProto, protocols)
+	fitCombo(cbIface, comboItems)
+
 	// Keep the command line in sync with every option.
 	for _, ev := range []*walk.Event{
-		leSource.TextChanged(), neSourceID.ValueChanged(), leServer.TextChanged(), cbProto.CurrentIndexChanged(),
-		nePort.ValueChanged(), chkStart.CheckedChanged(), chkDelayed.CheckedChanged(), chkPurge.CheckedChanged(),
-		rbInstall.CheckedChanged(), rbUninstall.CheckedChanged(),
+		leServer.TextChanged(), nePort.ValueChanged(), neSourceID.ValueChanged(), leSource.TextChanged(),
+		cbStartup.CurrentIndexChanged(), chkStartNow.CheckedChanged(), chkPurge.CheckedChanged(),
 	} {
 		ev.Attach(updateCLI)
 	}
@@ -460,12 +531,8 @@ func runGUI(uninstallMode bool) {
 		}
 	}
 
-	if uninstallMode && ex.Installed {
-		rbUninstall.SetChecked(true)
-	} else {
-		rbInstall.SetChecked(true)
-	}
-	rbUninstall.SetEnabled(ex.Installed)
+	setAction((uninstallMode || onlyLeftovers) && ex.AnyTrace())
+	rbUninstall.SetEnabled(ex.AnyTrace())
 	if len(adapters) == 0 {
 		status.SetText("No active network interface with an IPv4 address was found.")
 	}
@@ -475,12 +542,48 @@ func runGUI(uninstallMode bool) {
 	}
 	updateMode()
 	syncExtra()
+	leServer.SetFocus()
 	mw.Run()
 }
 
-func orDash(s string) string {
-	if s == "" {
-		return "-"
+// left keeps a widget at its own (max) width, left-aligned in a grid cell;
+// a bare widget in a walk Grid is stretched to the full column width.
+func left(w Widget) Widget {
+	return Composite{
+		Layout:   HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
+		Children: []Widget{w, HSpacer{}},
 	}
-	return s
+}
+
+// fitCombo sets a combo box to the width of its longest item plus the
+// drop-down arrow. The text is measured like walk does it (GDI text extent
+// with the control's own font), then converted to 1/96 inch units.
+func fitCombo(cb *walk.ComboBox, items []string) {
+	hwnd := cb.Handle()
+	hdc := win.GetDC(hwnd)
+	if hdc == 0 {
+		return
+	}
+	defer win.ReleaseDC(hwnd, hdc)
+	if f := cb.SendMessage(win.WM_GETFONT, 0, 0); f != 0 {
+		old := win.SelectObject(hdc, win.HGDIOBJ(f))
+		defer win.SelectObject(hdc, old)
+	}
+	maxPx := 0
+	for _, it := range items {
+		u := syscall.StringToUTF16(it)
+		var sz win.SIZE
+		if win.GetTextExtentPoint32(hdc, &u[0], int32(len(u)-1), &sz) && int(sz.CX) > maxPx {
+			maxPx = int(sz.CX)
+		}
+	}
+	dpi := cb.DPI()
+	if maxPx <= 0 || dpi <= 0 {
+		return
+	}
+	w := maxPx*96/dpi + 34 // drop-down arrow, borders and padding
+	if w > 640 {
+		w = 640 // never let a very long adapter name widen the window
+	}
+	cb.SetMinMaxSize(walk.Size{Width: w}, walk.Size{Width: w})
 }

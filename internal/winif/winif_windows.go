@@ -37,6 +37,7 @@ func List() ([]Adapter, error) {
 			Loopback:    aa.IfType == windows.IF_TYPE_SOFTWARE_LOOPBACK,
 			HasGateway:  aa.FirstGatewayAddress != nil,
 			Metric:      aa.Ipv4Metric,
+			Type:        aa.IfType,
 		}
 		if a.IfIndex == 0 {
 			a.IfIndex = aa.Ipv6IfIndex

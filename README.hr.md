@@ -63,13 +63,15 @@ Pokreni `winflowd-setup.exe` (traži administratorska prava) i popuni formu:
 | Ime izvora (Source name) | ime računala (može se promijeniti) |
 | Source ID | 1; Observation Domain ID za grupiranje u kolektoru |
 | Glavno sučelje | kartica preko koje ide default ruta (padajući izbornik); prva stavka *Automatic* prati default rutu dok servis radi (za laptope) |
-| Dodatna sučelja | ostale aktivne kartice, kvačicom (za računala s više kartica) |
+| Dodatna sučelja | ostale kartice, kvačicom (za računala s više kartica), uključujući nespojeni Ethernet i Wi-Fi |
 | NetFlow server | prazno; upisuje se IP adresa ili FQDN |
 | Protokol / port | NetFlow v9 / 2055 (IPFIX: 4739, NetFlow v5: 2055) |
 
 Program se instalira u `C:\Program Files\winflowd` i registrira se kao servis
-**winflowd** sa startom *Automatic*. Kvačica *Delayed start* ili CLI opcija
-`/delayed-start` daje *Automatic (Delayed Start)*. Ako se servis sruši,
+**winflowd**. Pod *Startup type* bira se *Automatic* (zadano), *Automatic
+(delayed start)* ili *Manual* (ne pokreće se s Windowsom); u CLI-ju `/startup
+auto|delayed|manual`. Kvačica *Start the service now* (CLI: `/no-start` za
+isključiti) pokreće servis odmah nakon instalacije. Ako se servis sruši,
 automatski se ponovno pokreće. Servis ovisi o Windows servisu Base Filtering Engine (BFE), koji je uvijek uključen. Instalacija se pojavljuje i u *Settings → Apps*
 (Programs and Features).
 
@@ -94,7 +96,9 @@ winflowd-setup.exe uninstall /purge /silent
 
 - `interfaces` ispisuje popis kartica i označava onu s default rutom.
 - `/interface auto` znači da servis prati default rutu dok radi (za laptope, vidi dolje).
-- `uninstall` uklanja program, a podaci i logovi ostaju.
+- `uninstall` uklanja program, a podaci i logovi ostaju. Čisti i djelomične
+  instalacije i ostatke (datoteke bez servisa, servis bez datoteka, naš WinDivert
+  driver, podatke od ranije instalacije). WinDivert driver nekog drugog programa ne dira.
 - `/silent` radi bez ikakvog ispisa i bez prozora konzole, što je pogodno za
   masovnu instalaciju (GPO, SCCM/Intune, PsExec). Rezultat je u izlaznom kodu,
   a detalji se dopisuju u `C:\ProgramData\winflowd\logs\setup.log`.
@@ -287,3 +291,7 @@ Testovi: `go test ./...`
 
 winflowd je objavljen pod MIT licencom (vidi `LICENSE`). Ugrađene komponente
 trećih strana i njihove licence navedene su u `THIRD_PARTY_NOTICES.md`.
+
+## Politika potpisivanja koda (Code signing policy)
+
+Vidi [CODE_SIGNING.md](CODE_SIGNING.md).
