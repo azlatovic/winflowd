@@ -17,7 +17,7 @@ import (
 const (
 	Name        = "winflowd"
 	DisplayName = "winflowd NetFlow exporter"
-	Description = "Captures this host's network traffic with WinDivert and exports NetFlow v9/v5 flows."
+	Description = "Captures this host's network traffic with WinDivert and exports NetFlow v9, IPFIX or NetFlow v5 flows."
 )
 
 // Exists reports whether the service is registered.

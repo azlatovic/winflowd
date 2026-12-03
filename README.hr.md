@@ -79,6 +79,20 @@ Ponovno pokretanje `winflowd-setup.exe` ažurira postojeću instalaciju. Polja
 su tada popunjena trenutnim postavkama, a ostale postavke iz `winflowd.ini`
 ostaju sačuvane.
 
+## Snimke zaslona
+
+| Instalacija / nadogradnja | Deinstalacija |
+|---|---|
+| ![Installer, install options](docs/images/setup-gui-install.png) | ![Installer, uninstall with data deletion](docs/images/setup-gui-uninstall.png) |
+
+| Instalacija iz naredbenog retka | Servis radi |
+|---|---|
+| ![Command-line installation](docs/images/setup-cli-install.png) | ![winflowd service in Services](docs/images/service-running.png) |
+
+Sve opcije naredbenog retka (`winflowd-setup.exe /help`):
+
+![Installer help](docs/images/setup-cli-help.png)
+
 ## 3. Instalacija: naredbeni redak
 
 Pokreni iz administratorskog Command Prompta ili PowerShella. Opcije se mogu

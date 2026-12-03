@@ -43,6 +43,20 @@ flow collector such as Graylog, ntopng, nfdump, Elastic or any other NetFlow / I
 The bottom of the window shows the **equivalent command line**, ready to copy
 for unattended installation on other computers.
 
+## Screenshots
+
+| Installer: install / update | Installer: uninstall |
+|---|---|
+| ![Installer, install options](docs/images/setup-gui-install.png) | ![Installer, uninstall with data deletion](docs/images/setup-gui-uninstall.png) |
+
+| Command-line install | Running service |
+|---|---|
+| ![Command-line installation](docs/images/setup-cli-install.png) | ![winflowd service in Services](docs/images/service-running.png) |
+
+All command-line options (`winflowd-setup.exe /help`):
+
+![Installer help](docs/images/setup-cli-help.png)
+
 ## Command-line installation
 
 Run from an administrator prompt. Options can be written Windows-style

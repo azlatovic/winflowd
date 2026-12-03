@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Service description now mentions IPFIX.
+- README: tested environments, known limitations and screenshots.
+
 ## 1.0.2
 
 - Installer window reorganised: the action (install/update or uninstall) comes
