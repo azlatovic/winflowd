@@ -20,8 +20,9 @@ flow collector such as Graylog, ntopng, nfdump, Elastic or any other NetFlow / I
 
 [Download](../../releases) · [Code signing policy](CODE_SIGNING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-> Status: 1.0. IPv4 by default, IPv6 optional (NetFlow v9 / IPFIX). Windows 10/11 and
-> Windows Server, x64.
+> Status: 1.0, early release. Tested on Windows 11, Windows 10 and Windows Server 2025 x64 with Graylog (NetFlow v9).
+> IPv4 by default, IPv6 optional (NetFlow v9 / IPFIX). See [Tested with](#tested-with)
+> and [Known limitations](#known-limitations).
 
 ## Quick start
 
@@ -152,16 +153,47 @@ export packets are not counted.
   captures at the IP layer, before the firewall's decision). They appear as
   inbound TCP flows with only the SYN flag (TCP_FLAGS = 2) and no reply.
 
-## Things to know
+## Tested with
 
+| | Status |
+|---|---|
+| Windows 11 x64 | Tested: about 10 install / update / uninstall cycles, GUI and command line (`/silent` included), service start at boot. Also tested with 1.0.2 with Avira Antivirus active (no WinDivert block) |
+| Windows 10 x64 | Tested with 1.0.2: GUI and command-line install, with Avast Antivirus active (no WinDivert block) |
+| Windows Server 2025 Standard x64 | Tested with 1.0.2 |
+| Windows Server 2016–2022 x64 | Not tested yet. Expected to work (WinDivert 2.2 supports them); reports welcome |
+| Windows on ARM64, 32-bit Windows | Not supported (WinDivert has no ARM64 driver; only an x64 build is provided) |
+| Graylog, *NetFlow UDP* input, NetFlow v9 | Tested |
+| Graylog, NetFlow v5 / IPFIX | Not tested in Graylog yet. Both formats are checked in the automated tests against independent decoders |
+| Other collectors (ntopng, nfdump, Elastic, …) | Not tested yet |
+
+If you run winflowd on another Windows version or collector, please share the
+result in an [issue](../../issues), including what worked and what did not.
+
+## Known limitations
+
+- **Early release.** Tested on Windows 11, Windows 10 and Windows Server 2025 with Graylog (see above).
+- **Not code-signed yet.** Edge may warn when downloading (*… → Keep → Show more →
+  Keep anyway*) and SmartScreen may show "Windows protected your PC" on first run
+  (*More info → Run anyway*). Check the file against `SHA256SUMS.txt` from the
+  release. The bundled WinDivert driver itself is Microsoft-signed.
 - **Antivirus / EDR:** some security products flag WinDivert because malware
   also uses it. Allow the driver by hash before a wide rollout; see [SECURITY.md](SECURITY.md).
   If blocked, the log says `WinDivert: driver blocked`.
-- WinDivert sees this computer's own traffic. Promiscuous capture (other hosts'
-  traffic from a mirror port) is not supported.
-- With large TCP transfers Windows uses *large send offload*: WinDivert sees fewer,
-  larger packets than go on the wire. Byte counts are exact; packet counts can be lower.
+- **Own traffic only.** WinDivert sees this computer's own traffic. Promiscuous
+  capture (other hosts' traffic from a mirror port) is not supported.
+- **No buffering while the collector is unreachable.** Flows are sent over UDP;
+  if the collector cannot be reached (e.g. a laptop away from the company network),
+  the flows are lost for the collector but still kept in the local CSV files.
+- **IPv4 by default.** IPv6 must be enabled with `ipv6 = yes` and works with
+  NetFlow v9 / IPFIX only.
+- **Packet counts with large transfers.** Windows uses *large send offload*:
+  WinDivert sees fewer, larger packets than go on the wire. Byte counts are exact;
+  packet counts can be lower.
+- **No hostname in NetFlow.** The collector sees the sender's IP address and the
+  Source ID; `source_name` is stored only in local data and logs.
 - Loopback (`127.0.0.1`) traffic is not captured.
+- Install and data folders are fixed (`C:\Program Files\winflowd`, `C:\ProgramData\winflowd`).
+  Data and log folders can be changed in `winflowd.ini`.
 
 ## Portable mode and diagnostics
 

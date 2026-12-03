@@ -224,6 +224,41 @@ protocol, src_ip, src_port, dst_ip, dst_port, tos, tcp_flags, packets, bytes`.
 Datoteke starije od `retention` brišu se automatski, a provjera se radi svakih
 10 minuta. Logovi se rotiraju dnevno i brišu nakon `log_retention`.
 
+## Testirano
+
+| | Stanje |
+|---|---|
+| Windows 11 x64 | Testirano: desetak instalacija, nadogradnji i deinstalacija, kroz GUI i naredbeni redak (uključujući `/silent`), start servisa pri bootu. Testirano i s 1.0.2 uz aktivnu Aviru (WinDivert nije blokiran) |
+| Windows 10 x64 | Testirano s 1.0.2: instalacija kroz GUI i naredbeni redak, uz aktivan Avast Antivirus (WinDivert nije blokiran) |
+| Windows Server 2025 Standard x64 | Testirano s 1.0.2 |
+| Windows Server 2016–2022 x64 | Još nije testirano. Trebalo bi raditi (WinDivert 2.2 ih podržava); povratne informacije su dobrodošle |
+| Windows na ARM64, 32-bitni Windows | Nije podržano (WinDivert nema ARM64 driver; postoji samo x64 build) |
+| Graylog, *NetFlow UDP* input, NetFlow v9 | Testirano |
+| Graylog, NetFlow v5 / IPFIX | U Graylogu još nije testirano. Oba formata provjeravaju se u automatskim testovima neovisnim dekoderima |
+| Ostali kolektori (ntopng, nfdump, Elastic, …) | Još nije testirano |
+
+## Poznata ograničenja
+
+- **Rana verzija.** Testirano na Windows 11, Windows 10 i Windows Server 2025 s Graylogom (vidi gore).
+- **Instalacija još nije potpisana.** Edge može upozoriti pri preuzimanju
+  (*… → Keep → Show more → Keep anyway*), a SmartScreen pri prvom pokretanju
+  prikazati "Windows protected your PC" (*More info → Run anyway*). Datoteku
+  provjeri prema `SHA256SUMS.txt` iz izdanja.
+  Sam WinDivert driver potpisan je od Microsofta.
+- **Antivirus / EDR** može označiti WinDivert (vidi poglavlje 1).
+- **Samo vlastiti promet** računala; promiscuous način nije podržan.
+- **Nema međuspremnika dok kolektor nije dostupan.** Tokovi idu preko UDP-a; ako
+  kolektor nije dostupan (npr. laptop izvan firme), kolektor ih ne dobije, ali
+  ostaju u lokalnim CSV datotekama.
+- **Zadano samo IPv4.** IPv6 se uključuje s `ipv6 = yes` i radi samo s NetFlow v9 / IPFIX.
+- **Broj paketa kod velikih prijenosa** može biti manji zbog *large send offload*
+  (broj bajtova je točan).
+- **NetFlow nema ime računala.** Kolektor vidi IP adresu i Source ID; `source_name`
+  je samo u lokalnim podacima i logu.
+- Promet na loopbacku (`127.0.0.1`) se ne hvata.
+- Mape instalacije i podataka su fiksne; mape za podatke i logove mogu se
+  promijeniti u `winflowd.ini`.
+
 ## 7. Graylog
 
 1. *System → Inputs → NetFlow UDP* (za NetFlow v9/v5) ili *IPFIX UDP* (za IPFIX)
