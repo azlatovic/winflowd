@@ -75,6 +75,9 @@ func cliCommand(o Options, uninstall, purge bool) string {
 	if !o.StartService {
 		parts = append(parts, "/no-start")
 	}
+	if o.ForwardFilter {
+		parts = append(parts, "/forward-filter")
+	}
 	parts = append(parts, "/silent")
 	return strings.Join(parts, " ")
 }
@@ -143,6 +146,7 @@ func runGUI(uninstallMode bool) {
 		cbStartup, cbIface      *walk.ComboBox
 		cbProto                 *walk.ComboBox
 		chkStartNow, chkPurge   *walk.CheckBox
+		chkFwd                  *walk.CheckBox
 		leServer, leSource      *walk.LineEdit
 		leCLI                   *walk.LineEdit
 		nePort, neSourceID      *walk.NumberEdit
@@ -177,13 +181,14 @@ func runGUI(uninstallMode bool) {
 	// options reads the current form state.
 	options := func() Options {
 		o := Options{
-			Server:       strings.TrimSpace(leServer.Text()),
-			Protocol:     protocolIDs[max(cbProto.CurrentIndex(), 0)],
-			Port:         int(nePort.Value()),
-			SourceID:     uint32(neSourceID.Value()),
-			SourceName:   strings.TrimSpace(leSource.Text()),
-			Startup:      startupIDs[max(cbStartup.CurrentIndex(), 0)],
-			StartService: chkStartNow.Checked(),
+			Server:        strings.TrimSpace(leServer.Text()),
+			Protocol:      protocolIDs[max(cbProto.CurrentIndex(), 0)],
+			Port:          int(nePort.Value()),
+			SourceID:      uint32(neSourceID.Value()),
+			SourceName:    strings.TrimSpace(leSource.Text()),
+			Startup:       startupIDs[max(cbStartup.CurrentIndex(), 0)],
+			StartService:  chkStartNow.Checked(),
+			ForwardFilter: chkFwd.Checked(),
 		}
 		p := cbIface.CurrentIndex() - 1 // -1 = Automatic
 		if p >= 0 && p < len(adapters) {
@@ -200,7 +205,7 @@ func runGUI(uninstallMode bool) {
 	}
 	ready := func() bool {
 		return leCLI != nil && leServer != nil && leSource != nil && nePort != nil && neSourceID != nil &&
-			cbProto != nil && cbIface != nil && cbStartup != nil && chkStartNow != nil && chkPurge != nil &&
+			cbProto != nil && cbIface != nil && cbStartup != nil && chkStartNow != nil && chkPurge != nil && chkFwd != nil &&
 			rbUninstall != nil && settingsBox != nil && installOpts != nil && uninstOpts != nil && btnRun != nil
 	}
 	updateCLI := func() {
@@ -466,6 +471,12 @@ func runGUI(uninstallMode bool) {
 					Label{Text: "Additional interfaces:", Alignment: AlignHNearVNear},
 					extraList,
 
+					Label{Text: "Forward filtering:"},
+					left(CheckBox{AssignTo: &chkFwd, Text: "Don't send broadcast / multicast received from other computers",
+						Checked: ex.Config.ForwardFilter}),
+					Label{Text: ""},
+					hint("Avoids the same broadcast being reported by every computer in the network. Still stored locally; DHCP is always sent."),
+
 					VSpacer{ColumnSpan: 2, Size: 6},
 
 					Label{Text: "Install folder:"},
@@ -521,7 +532,7 @@ func runGUI(uninstallMode bool) {
 	// Keep the command line in sync with every option.
 	for _, ev := range []*walk.Event{
 		leServer.TextChanged(), nePort.ValueChanged(), neSourceID.ValueChanged(), leSource.TextChanged(),
-		cbStartup.CurrentIndexChanged(), chkStartNow.CheckedChanged(), chkPurge.CheckedChanged(),
+		cbStartup.CurrentIndexChanged(), chkStartNow.CheckedChanged(), chkPurge.CheckedChanged(), chkFwd.CheckedChanged(),
 	} {
 		ev.Attach(updateCLI)
 	}

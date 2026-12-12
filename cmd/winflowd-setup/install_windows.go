@@ -55,15 +55,16 @@ var projectURL = ""
 
 // Options are the choices made in the GUI or on the command line.
 type Options struct {
-	SourceName   string
-	SourceID     uint32   // NetFlow v9 Source ID / Observation Domain ID (v5: Engine ID 0-255)
-	Interface    string   // primary interface (friendly name)
-	Extra        []string // additional interfaces
-	Server       string
-	Protocol     string // netflow9 / netflow5
-	Port         int
-	StartService bool   // start the service right after installation
-	Startup      string // svcinst.StartAuto / StartDelayed / StartManual
+	SourceName    string
+	SourceID      uint32   // NetFlow v9 Source ID / Observation Domain ID (v5: Engine ID 0-255)
+	Interface     string   // primary interface (friendly name)
+	Extra         []string // additional interfaces
+	Server        string
+	Protocol      string // netflow9 / netflow5
+	Port          int
+	StartService  bool   // start the service right after installation
+	Startup       string // svcinst.StartAuto / StartDelayed / StartManual
+	ForwardFilter bool   // don't send received broadcast/multicast to the collector
 }
 
 func defaultPaths() Paths {
@@ -224,6 +225,7 @@ func Install(o Options, progress func(string)) (warnings []string, err error) {
 	c.Port = o.Port
 	c.Protocol = o.Protocol
 	c.Interfaces = append([]string{o.Interface}, o.Extra...)
+	c.ForwardFilter = o.ForwardFilter
 	if !ex.HasConfig {
 		c.DataDir, c.LogDir = p.Data(), p.Logs()
 		c.Retention = 24 * time.Hour

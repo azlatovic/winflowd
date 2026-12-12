@@ -51,11 +51,12 @@ type Config struct {
 	TCPFin   time.Duration
 
 	// [flows] / [export]
-	MaxFlows     int
-	IfIndex      uint // fallback interface index (file replay, unknown adapter)
-	MaxPacket    int
-	TmplPackets  int
-	TmplInterval time.Duration
+	MaxFlows      int
+	IfIndex       uint // fallback interface index (file replay, unknown adapter)
+	MaxPacket     int
+	TmplPackets   int
+	TmplInterval  time.Duration
+	ForwardFilter bool // don't send inbound broadcast/multicast to the collector
 
 	// [storage]
 	StoreFlows   bool
@@ -264,6 +265,7 @@ func Load(path string, c *Config) error {
 		"export.mtu":               integer(&c.MaxPacket),
 		"export.template_packets":  integer(&c.TmplPackets),
 		"export.template_interval": dur(&c.TmplInterval),
+		"export.forward_filter":    boolean(&c.ForwardFilter),
 
 		"storage.store_flows":   boolean(&c.StoreFlows),
 		"storage.data_dir":      str(&c.DataDir),

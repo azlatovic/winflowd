@@ -78,6 +78,10 @@ func Render(c Config) string {
 	w("; NetFlow v9 / IPFIX: how often templates are re-sent")
 	w("template_packets  = %d", c.TmplPackets)
 	w("template_interval = %s", FormatDuration(c.TmplInterval))
+	w("; Forward filtering: yes = broadcast/multicast received from other computers\n" +
+		"; is not sent to the collector (it is still stored locally). Avoids the same\n" +
+		"; broadcast being reported by every computer in the network. DHCP is always sent.")
+	w("forward_filter    = %s", yesno(c.ForwardFilter))
 	w("")
 	w("[storage]")
 	w("; Store exported flows locally (CSV, one file per hour)")

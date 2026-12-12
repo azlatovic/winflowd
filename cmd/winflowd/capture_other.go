@@ -2,7 +2,10 @@
 
 package main
 
-import "errors"
+import (
+	"errors"
+	"net/netip"
+)
 
 // Live capture is implemented only for Windows (WinDivert). On other systems
 // this build can still replay capture files with -r (useful for testing).
@@ -16,3 +19,5 @@ func openLive([]string, bool, string) (PacketSource, []LiveInfo, string, error) 
 }
 
 func wantedIfIndexes([]string) ([]uint32, error) { return nil, errNoLive }
+
+func localPrefixes() []netip.Prefix { return nil }

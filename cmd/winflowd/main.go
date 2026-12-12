@@ -80,6 +80,7 @@ func main() {
 	fs.UintVar(&c.SourceID, "source-id", c.SourceID, "Source ID / Observation Domain ID (netflow5: Engine ID 0-255)")
 	fs.StringVar(&c.BPF, "f", c.BPF, "extra WinDivert filter, e.g. \"tcp.DstPort != 3389\"")
 	fs.BoolVar(&c.IPv6, "ipv6", c.IPv6, "also export IPv6 flows (netflow9 only)")
+	fs.BoolVar(&c.ForwardFilter, "forward-filter", c.ForwardFilter, "do not send broadcast/multicast received from other computers (kept locally)")
 	fs.DurationVar(&c.Inactive, "inactive", c.Inactive, "inactive flow timeout")
 	fs.DurationVar(&c.Active, "active", c.Active, "active flow timeout")
 	fs.DurationVar(&c.TCPFin, "fin", c.TCPFin, "TCP FIN/RST timeout")
@@ -161,7 +162,7 @@ func main() {
 func winflowdOptions() []string {
 	k := []string{"c", "r", "n", "i", "proto", "source-name", "source-id", "f", "inactive", "active", "fin",
 		"data-dir", "log-dir", "retention", "stats", "help", "h"}
-	for _, b := range []string{"list", "ipv6", "no-store", "v", "version"} {
+	for _, b := range []string{"list", "ipv6", "forward-filter", "no-store", "v", "version"} {
 		k = append(k, cliargs.Bool(b)...)
 	}
 	return k
@@ -240,7 +241,7 @@ func localMatcher(addrs []netip.Addr, extra string) (func(netip.Addr) bool, erro
 }
 
 type counters struct {
-	packets, nonIP, ipv6, self, chanDrops atomic.Uint64
+	packets, nonIP, ipv6, self, chanDrops, notForwarded atomic.Uint64
 }
 
 // resolveCollector retries until the collector name resolves (DNS may not be
@@ -384,6 +385,11 @@ func run(ctx context.Context, c *config.Config, o options) error {
 	}
 
 	var cnt counters
+	var ff *forwardFilter
+	if c.ForwardFilter {
+		ff = newForwardFilter(localPrefixes())
+		log.Printf("forward filtering on: broadcast/multicast received from other computers is stored locally but not sent")
+	}
 	export := func(flows []*Flow, now time.Time) {
 		if len(flows) == 0 {
 			return
@@ -395,8 +401,12 @@ func run(ctx context.Context, c *config.Config, o options) error {
 					f.Packets, f.Bytes, f.TCPFlags, f.Last.Sub(f.First).Round(time.Millisecond))
 			}
 		}
-		if err := exp.Export(flows, now); err != nil {
-			log.Printf("export error: %v", err)
+		send, dropped := ff.filter(flows)
+		cnt.notForwarded.Add(uint64(dropped))
+		if len(send) > 0 {
+			if err := exp.Export(send, now); err != nil {
+				log.Printf("export error: %v", err)
+			}
 		}
 		if store != nil {
 			if err := store.Write(flows); err != nil {
@@ -430,9 +440,9 @@ func run(ctx context.Context, c *config.Config, o options) error {
 	}
 	logStats := func() {
 		fl, pk, se := exp.Counters()
-		log.Printf("stats: packets %d (non-IP %d, IPv6 ignored %d, own export %d, queue drops %d), active flows %d, flows created %d, evicted %d, exported %d flows in %d packets, send errors %d",
+		log.Printf("stats: packets %d (non-IP %d, IPv6 ignored %d, own export %d, queue drops %d), active flows %d, flows created %d, evicted %d, exported %d flows in %d packets, send errors %d, not forwarded %d",
 			cnt.packets.Load(), cnt.nonIP.Load(), cnt.ipv6.Load(), cnt.self.Load(), cnt.chanDrops.Load(), table.Len(), table.Created, table.Evicted,
-			fl, pk, se)
+			fl, pk, se, cnt.notForwarded.Load())
 	}
 
 	if !live {
@@ -561,6 +571,9 @@ func run(ctx context.Context, c *config.Config, o options) error {
 		case <-statsC:
 			logStats()
 		case <-routeC:
+			if ff != nil {
+				ff.setPrefixes(localPrefixes()) // addresses may change (DHCP, Wi-Fi)
+			}
 			want, err := wantedIfIndexesFn(c.Interfaces)
 			if err != nil || sameSet(want, curIdx) {
 				continue // nothing to capture right now (keep the last set) or unchanged

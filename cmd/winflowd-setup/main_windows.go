@@ -60,6 +60,10 @@ Commands:
       /startup        service startup type: auto (default), delayed or manual
                       (manual = does not start with Windows); /delayed-start = /startup delayed
       /no-start       do not start the service now
+      /forward-filter don't send broadcast/multicast received from other computers
+                      to the collector (still stored locally; DHCP is always sent).
+                      Avoids duplicates when many computers in one network run winflowd.
+                      /no-forward-filter turns it off; an update keeps the current setting
       /quiet          no pause at the end (output is still printed)
       /silent         no output at all; result goes to the exit code and to
                       %%ProgramData%%\winflowd\logs\setup.log
@@ -182,6 +186,8 @@ func cliInstall(args []string, pause *bool) int {
 	noStart := fs.Bool("no-start", false, "")
 	delayed := fs.Bool("delayed-start", false, "")
 	startup := fs.String("startup", ex.StartType, "")
+	fwd := fs.Bool("forward-filter", false, "")
+	noFwd := fs.Bool("no-forward-filter", false, "")
 	quiet := fs.Bool("quiet", false, "")
 	fs.Bool("silent", false, "")
 	fs.Usage = usage
@@ -198,10 +204,14 @@ func cliInstall(args []string, pause *bool) int {
 
 	list, def := usableAdapters()
 	o := Options{
-		SourceName:   strings.TrimSpace(*source),
-		Server:       strings.TrimSpace(*server),
-		Port:         *port,
-		StartService: !*noStart,
+		SourceName:    strings.TrimSpace(*source),
+		Server:        strings.TrimSpace(*server),
+		Port:          *port,
+		StartService:  !*noStart,
+		ForwardFilter: (c.ForwardFilter || *fwd) && !*noFwd,
+	}
+	if *fwd && *noFwd {
+		return fail(fmt.Errorf("/forward-filter and /no-forward-filter cannot be used together"))
 	}
 
 	var err error
@@ -264,10 +274,10 @@ func cliInstall(args []string, pause *bool) int {
 	}
 
 	fmt.Printf("winflowd %s - setup\n", version)
-	fmt.Printf("  %s\n  Source name : %s\n  Source ID   : %d\n  Interfaces  : %s\n  Collector   : %s:%d (%s)\n  Startup     : %s\n  Folder      : %s\n  Data/logs   : %s\n\n",
+	fmt.Printf("  %s\n  Source name : %s\n  Source ID   : %d\n  Interfaces  : %s\n  Collector   : %s:%d (%s)\n  Startup     : %s\n  Fwd filter  : %s\n  Folder      : %s\n  Data/logs   : %s\n\n",
 		ex.Status(),
 		o.SourceName, o.SourceID, strings.Join(append([]string{o.Interface}, o.Extra...), ", "),
-		o.Server, o.Port, o.Protocol, svcinst.StartTypeName(o.Startup), ex.Paths.InstallDir, ex.Paths.DataRoot)
+		o.Server, o.Port, o.Protocol, svcinst.StartTypeName(o.Startup), onOff(o.ForwardFilter), ex.Paths.InstallDir, ex.Paths.DataRoot)
 	warnings, err := Install(o, func(s string) { fmt.Println("  " + s) })
 	for _, w := range warnings {
 		fmt.Println("WARNING:", w)
@@ -311,7 +321,7 @@ func cliUninstall(args []string, pause *bool) int {
 // "/server x", "/port:2055" and "/SILENT" work as well as "-server x".
 func setupOptions() []string {
 	k := []string{"server", "port", "protocol", "source-name", "source-id", "interface", "extra", "startup", "help", "h"}
-	for _, b := range []string{"no-start", "delayed-start", "quiet", "silent", "purge", "gui"} {
+	for _, b := range []string{"no-start", "delayed-start", "forward-filter", "no-forward-filter", "quiet", "silent", "purge", "gui"} {
 		k = append(k, cliargs.Bool(b)...)
 	}
 	return k
@@ -345,4 +355,11 @@ func goSilent(cmd string) {
 	os.Stdout, os.Stderr = out, out
 	fmt.Printf("\r\n===== %s winflowd-setup %s %s %s\r\n", time.Now().Format("2006-01-02 15:04:05"), version, cmd,
 		strings.Join(os.Args[2:], " "))
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on (broadcast/multicast from other computers stored locally only)"
+	}
+	return "off"
 }

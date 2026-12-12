@@ -1,9 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
+- **Forward filtering** (`[export] forward_filter = yes`, setup `/forward-filter`,
+  installer check box): broadcast / multicast received from other computers is
+  stored locally but not sent to the collector, so one broadcast is not reported
+  by every computer in the network. DHCP is always sent. Off by default; updates
+  keep the current setting (`/no-forward-filter` turns it off).
+- The `stats:` log line also shows `not forwarded`.
 - Service description now mentions IPFIX.
-- README: tested environments, known limitations and screenshots.
+- README: tested environments, known limitations, screenshots, interface selection.
 
 ## 1.0.2
 

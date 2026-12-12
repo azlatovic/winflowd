@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -225,6 +226,16 @@ func adapters() ([]winif.Adapter, int, error) {
 		}
 	}
 	return out, winif.DefaultAdapter(out), nil
+}
+
+// localPrefixes returns the addresses with prefix length of all adapters
+// (used to recognise directed broadcasts such as 192.168.1.255).
+func localPrefixes() []netip.Prefix {
+	var out []netip.Prefix
+	for _, a := range allAdapters() {
+		out = append(out, a.Prefixes...)
+	}
+	return out
 }
 
 func allAdapters() []winif.Adapter {

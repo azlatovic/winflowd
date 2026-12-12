@@ -86,6 +86,7 @@ winflowd-setup.exe /?
 | `/extra` | additional interfaces, comma-separated |
 | `/startup` | service startup type: `auto` (default), `delayed` or `manual` (does not start with Windows) |
 | `/no-start` | do not start the service now |
+| `/forward-filter` | do not send broadcast / multicast received from other computers to the collector (still stored locally); `/no-forward-filter` turns it off. See [Many computers in one network](#many-computers-in-one-network) |
 | `/quiet` | no pause at the end |
 | `/silent` | no output at all; result in the exit code and in `%ProgramData%\winflowd\logs\setup.log` |
 
@@ -97,6 +98,31 @@ Uninstall also cleans up partial installations and leftovers (program files
 without a service, a service without files, our WinDivert driver, or data from
 an earlier installation). A WinDivert driver installed by another program is
 left in place.
+
+## Choosing interfaces
+
+- **Fixed interfaces** (`interfaces = Ethernet, Ethernet 2`): traffic on all of
+  them is captured, whatever the routing. Each packet passes one interface, so
+  there are no duplicates; the interface is in the flow's input/output ifIndex.
+- **`auto`**: only the interface of the current default route is captured. It is
+  re-checked every `route_check` (30 s) and capture moves when the route moves
+  (e.g. cable ↔ Wi-Fi; log: `interface auto: default route moved to ...`).
+  Without network at start the service waits for it.
+- **`auto` plus fixed interfaces** (`interfaces = auto, Ethernet 2`): both are captured.
+
+**Default route with two active adapters.** If both get a default gateway (e.g. both
+via DHCP), Windows sends internet traffic over the route with the **lowest metric**
+(interface metric + route metric; automatic metrics favour faster links, so cable
+usually wins over Wi-Fi). winflowd asks Windows which local address it would use to
+reach the internet (no packet is sent) and takes that adapter, so it always matches
+Windows' choice. Check the metrics with `route print -4` or
+`Get-NetIPInterface -AddressFamily IPv4`. With equal metrics the choice is not
+predictable; set the interface metric manually.
+
+With `auto` alone, traffic over the *other* adapter (e.g. to its local subnet) is
+**not captured**. On computers with two active adapters select both (fixed, or
+`auto` plus the other one); `auto` alone is meant for laptops that switch between
+cable and Wi-Fi.
 
 ## Where things are
 
@@ -130,6 +156,9 @@ ipv6        = no
 active   = 1m
 inactive = 15s
 tcp_fin  = 5s
+
+[export]
+forward_filter = no           ; yes = received broadcast/multicast is stored locally, not sent
 
 [storage]
 store_flows   = yes
@@ -167,6 +196,25 @@ export packets are not counted.
   captures at the IP layer, before the firewall's decision). They appear as
   inbound TCP flows with only the SYN flag (TCP_FLAGS = 2) and no reply.
 
+### Many computers in one network
+
+Every computer in a network (VLAN) receives the same broadcast and multicast
+packets: NetBIOS (UDP 137/138), LLMNR, mDNS, SSDP, WS-Discovery, IGMP and the
+discovery traffic of various applications. With winflowd on 20 computers, one
+broadcast becomes 20 flow records in the collector. A router exporting NetFlow
+records it once, so this noise share grows with the number of computers.
+
+**Forward filtering** (`forward_filter = yes`, setup `/forward-filter`, or the
+*Forward filtering* box in the installer) sends such traffic only from the computer
+that sent it. Copies received by the other computers are still stored in their
+local CSV files but are not sent to the collector. DHCP is always sent (rogue DHCP
+detection), and unicast replies to LLMNR / NetBIOS / mDNS queries, for example
+from a spoofing tool, are still sent. The number of flows kept back is shown as
+`not forwarded` in the `stats:` log line.
+
+Off by default. Broadcast / multicast from devices without winflowd (printers,
+IoT, other computers) is not sent when it is on.
+
 ## Tested with
 
 | | Status |
@@ -193,6 +241,8 @@ result in an [issue](../../issues), including what worked and what did not.
 - **Antivirus / EDR:** some security products flag WinDivert because malware
   also uses it. Allow the driver by hash before a wide rollout; see [SECURITY.md](SECURITY.md).
   If blocked, the log says `WinDivert: driver blocked`.
+- **Broadcast / multicast duplicates.** Without forward filtering, every computer
+  reports the broadcasts it receives; see [Many computers in one network](#many-computers-in-one-network).
 - **Own traffic only.** WinDivert sees this computer's own traffic. Promiscuous
   capture (other hosts' traffic from a mirror port) is not supported.
 - **No buffering while the collector is unreachable.** Flows are sent over UDP;

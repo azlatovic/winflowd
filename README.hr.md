@@ -123,6 +123,7 @@ winflowd-setup.exe uninstall /purge /silent
 - `/interface` i `/extra` prihvaćaju naziv kartice, njezinu IP adresu ili broj
   iz popisa `interfaces`. Bez `/interface` koristi se kartica default rute.
 - Kod ažuriranja se opcije koje nisu navedene preuzimaju iz postojeće konfiguracije.
+- `/forward-filter` uključuje filtriranje prosljeđivanja (vidi *Više računala u istoj mreži* u poglavlju 7), a `/no-forward-filter` ga isključuje.
 - `winflowd-setup.exe /?` ispisuje sve opcije.
 
 ### Source name i Source ID
@@ -157,6 +158,21 @@ S `/interface auto` (u GUI-ju stavka *Automatic*) u `winflowd.ini` piše
 - Ako pri pokretanju nema mreže, servis čeka da se pojavi umjesto da javi grešku.
 - Ako se mreža izgubi, servis ostaje na zadnjoj kartici dok se ruta ne vrati.
 - Uz `auto` se mogu dodati i fiksne dodatne kartice, npr. `interfaces = auto, Ethernet 2`.
+
+**Default ruta kad su aktivne dvije kartice.** Ako obje kartice dobiju default
+gateway (npr. obje preko DHCP-a), Windows promet prema internetu šalje rutom s
+**najnižim metricom** (metric sučelja + metric rute; automatski metric daje
+prednost bržoj vezi, pa žica obično pobijedi Wi-Fi). winflowd pita Windows koju bi
+lokalnu adresu koristio prema internetu (pritom se ne šalje nijedan paket) i uzima
+tu karticu, pa se uvijek poklapa s izborom Windowsa. Metrike se vide s
+`route print -4` ili `Get-NetIPInterface -AddressFamily IPv4`. Ako su metrike
+jednake, izbor nije predvidiv; tada metric na kartici postavi ručno.
+
+Sam `auto` **ne hvata** promet koji ide drugom karticom (npr. prema njezinoj
+lokalnoj podmreži). Na računalu s dvije aktivne kartice označi obje, fiksno ili
+kao `auto` + druga kartica. Sam `auto` je zamišljen za laptope koji prelaze s
+kabela na Wi-Fi i obrnuto. S fiksno odabranim karticama hvata se promet na svima,
+bez obzira na rute; svaki paket prolazi samo jednom karticom, pa nema duplikata.
 
 Bez `-interface` instalacijski program upisuje konkretnu karticu koja trenutno
 ima default rutu, a ta se poslije ne mijenja.
@@ -214,6 +230,9 @@ ipv6        = no                    ; samo IPv4
 active   = 1m
 inactive = 15s
 tcp_fin  = 5s
+
+[export]
+forward_filter = no                 ; yes = primljeni broadcast/multicast ostaje lokalno, ne šalje se
 
 [storage]
 store_flows   = yes
@@ -289,6 +308,24 @@ logu. Za prikaz imena u Graylogu može se dodati lookup tablica (IP → ime).
 Indeks sučelja (`nf_snmp_input`/`nf_snmp_output`, u IPFIX-u `ingressInterface`/`egressInterface`) je pravi Windows ifIndex
 kartice. Tako se na računalu s više kartica u Graylogu vidi kroz koju je
 karticu promet prošao.
+
+### Više računala u istoj mreži (forward filtering)
+
+Sva računala u istoj mreži (VLAN-u) primaju iste broadcast i multicast pakete:
+NetBIOS (UDP 137/138), LLMNR, mDNS, SSDP, WS-Discovery, IGMP i "discovery"
+promet raznih aplikacija. S winflowdom na 20 računala jedan broadcast postaje 20
+zapisa u kolektoru, dok ga router koji izvozi NetFlow zabilježi jednom.
+
+**Forward filtering** (`forward_filter = yes`, u instalaciji `/forward-filter` ili
+kvačica *Forward filtering*) šalje takav promet samo s računala koje ga je
+poslalo. Kopije koje prime ostala računala ostaju u njihovim lokalnim CSV
+datotekama, ali se ne šalju kolektoru. DHCP se uvijek šalje (otkrivanje lažnog
+DHCP servera), a unicast odgovori na LLMNR, NetBIOS i mDNS upite (npr. od alata
+za lažne odgovore) također. Broj zadržanih tokova vidi se kao `not forwarded` u
+`stats:` liniji loga.
+
+Zadano je isključeno. Kad je uključeno, broadcast i multicast s uređaja bez
+winflowda (printeri, IoT, druga računala) ne šalje se kolektoru.
 
 ## 8. Ručno pokretanje i dijagnostika
 

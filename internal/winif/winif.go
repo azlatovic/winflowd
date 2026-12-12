@@ -16,6 +16,7 @@ type Adapter struct {
 	GUID        string // "{...}" adapter GUID
 	IfIndex     uint32
 	IPs         []netip.Addr
+	Prefixes    []netip.Prefix // IPs with their on-link prefix length
 	Up          bool
 	Loopback    bool
 	HasGateway  bool

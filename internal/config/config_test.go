@@ -39,6 +39,7 @@ func TestRenderLoadRoundTrip(t *testing.T) {
 	c.Retention = 48 * time.Hour
 	c.Active = 90 * time.Second
 	c.BPF = "not port 3389"
+	c.ForwardFilter = true
 	path := filepath.Join(t.TempDir(), "winflowd.ini")
 	if err := Save(path, c); err != nil {
 		t.Fatal(err)

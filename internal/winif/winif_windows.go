@@ -45,6 +45,9 @@ func List() ([]Adapter, error) {
 		for u := aa.FirstUnicastAddress; u != nil; u = u.Next {
 			if ip, ok := netip.AddrFromSlice(u.Address.IP()); ok {
 				a.IPs = append(a.IPs, ip.Unmap())
+				if p, err := ip.Unmap().Prefix(int(u.OnLinkPrefixLength)); err == nil {
+					a.Prefixes = append(a.Prefixes, netip.PrefixFrom(ip.Unmap(), p.Bits()))
+				}
 			}
 		}
 		out = append(out, a)
