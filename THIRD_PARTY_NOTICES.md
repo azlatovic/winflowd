@@ -16,6 +16,8 @@ links the following third-party components, which remain under their own license
 
 ## WinDivert
 
+They are used only with `engine = windivert`; the installer copies them only then.
+
 `WinDivert.dll` and `WinDivert64.sys` are the unmodified x64 binaries from the official
 WinDivert 2.2.2 release (`WinDivert-2.2.2-A.zip`). They are separate files loaded at run time
 and can be replaced by the user. The source code is available at

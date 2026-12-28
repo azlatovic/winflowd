@@ -54,7 +54,12 @@ func NewDecoder(lt layers.LinkType) (*Decoder, error) {
 }
 
 // Decode extracts flow information. ok=false means the frame was not IP.
-func (d *Decoder) Decode(data []byte, ts time.Time) (pi PacketInfo, ok bool) {
+// Decode parses the headers. wire is the packet length on the wire when
+// data holds only the first bytes of it (0 = len(data)).
+func (d *Decoder) Decode(data []byte, wire uint32, ts time.Time) (pi PacketInfo, ok bool) {
+	if wire < uint32(len(data)) {
+		wire = uint32(len(data))
+	}
 	p := d.main
 	if d.raw {
 		if len(data) == 0 {
@@ -119,8 +124,16 @@ func (d *Decoder) Decode(data []byte, ts time.Time) (pi PacketInfo, ok bool) {
 	}
 	// For raw IP captures (WinDivert) the captured length is the real L3 size;
 	// it also covers large-send-offload packets whose IP length may be 0.
-	if d.raw && uint32(len(data)) > pi.Length {
-		pi.Length = uint32(len(data))
+	if d.raw && wire > pi.Length {
+		pi.Length = wire
+	}
+	// Ethernet frames (NDIS capture): large-send-offload packets are longer
+	// than their IP length says (or it is 0). Small differences are Ethernet
+	// padding or a VLAN tag and are ignored.
+	if !d.raw && haveIP && wire > 14 {
+		if l3 := wire - 14; pi.Length == 0 || l3 > pi.Length+64 {
+			pi.Length = l3
+		}
 	}
 	return pi, haveIP
 }

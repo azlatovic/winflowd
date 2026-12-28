@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,6 +66,7 @@ type Options struct {
 	StartService  bool   // start the service right after installation
 	Startup       string // svcinst.StartAuto / StartDelayed / StartManual
 	ForwardFilter bool   // don't send received broadcast/multicast to the collector
+	Engine        string // ndis (built into Windows) or windivert
 }
 
 func defaultPaths() Paths {
@@ -198,13 +200,29 @@ func Install(o Options, progress func(string)) (warnings []string, err error) {
 	if err := writeFileAtomic(p.Exe(), payloadExe); err != nil {
 		return nil, fmt.Errorf("copying winflowd.exe: %w", err)
 	}
-	for name, data := range map[string][]byte{
-		"WinDivert.dll":         payloadWinDivertDLL,
-		"WinDivert64.sys":       payloadWinDivertSys,
-		"LICENSE-WinDivert.txt": payloadWinDivertLicense,
-	} {
-		if err := writeIfChanged(filepath.Join(p.InstallDir, name), data); err != nil {
-			return nil, fmt.Errorf("copying %s: %w", name, err)
+	if o.Engine == "windivert" {
+		for name, data := range map[string][]byte{
+			"WinDivert.dll":         payloadWinDivertDLL,
+			"WinDivert64.sys":       payloadWinDivertSys,
+			"LICENSE-WinDivert.txt": payloadWinDivertLicense,
+		} {
+			if err := writeIfChanged(filepath.Join(p.InstallDir, name), data); err != nil {
+				if strings.EqualFold(name, "WinDivert64.sys") && errors.Is(err, fs.ErrPermission) {
+					return nil, fmt.Errorf("copying %s: %w\n\nThe WinDivert driver was probably blocked by security software "+
+						"(e.g. Bitdefender Anti-Tampering \"vulnerable driver\"). Use the capture engine "+
+						"\"Windows built-in (NDIS)\" instead (/engine ndis)", name, err)
+				}
+				return nil, fmt.Errorf("copying %s: %w", name, err)
+			}
+		}
+	} else {
+		// Not needed with the built-in capture: remove WinDivert files of an
+		// earlier installation (the driver only if it was ours).
+		if ex.HasDriver {
+			_ = svcinst.RemoveDriver("WinDivert")
+		}
+		for _, name := range []string{"WinDivert.dll", "WinDivert64.sys", "WinDivert64.sys.new", "LICENSE-WinDivert.txt"} {
+			_ = os.Remove(filepath.Join(p.InstallDir, name))
 		}
 	}
 	_ = writeIfChanged(filepath.Join(p.InstallDir, "README.md"), payloadReadme)
@@ -226,6 +244,7 @@ func Install(o Options, progress func(string)) (warnings []string, err error) {
 	c.Protocol = o.Protocol
 	c.Interfaces = append([]string{o.Interface}, o.Extra...)
 	c.ForwardFilter = o.ForwardFilter
+	c.Engine = o.Engine
 	if !ex.HasConfig {
 		c.DataDir, c.LogDir = p.Data(), p.Logs()
 		c.Retention = 24 * time.Hour
@@ -425,7 +444,7 @@ func checkStartup(p Paths, wait time.Duration) string {
 		if i := strings.LastIndex(text, " config: "); i >= 0 {
 			text = text[i:] // only the current start
 		}
-		if strings.Contains(text, "WinDivert filter:") {
+		if strings.Contains(text, "WinDivert filter:") || strings.Contains(text, "capture engine: ndis") {
 			return "" // capture is running
 		}
 		if strings.Contains(text, "stopped with error") || strings.Contains(text, "waiting for the interface") {

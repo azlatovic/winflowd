@@ -7,8 +7,10 @@
 Windows computer it runs on, aggregates packets into flows and sends them to a
 flow collector such as Graylog, ntopng, nfdump, Elastic or any other NetFlow / IPFIX collector.
 
-- **No Npcap, no license limits:** capture uses [WinDivert 2.2](https://reqrypt.org/windivert.html),
-  a Microsoft-signed open-source driver that is included. Nothing else to install.
+- **No Npcap, no extra driver:** by default packets are captured with the packet
+  capture built into Windows (NDIS, the one `netsh trace` uses), so security
+  software that blocks third-party capture drivers is not a problem. The
+  [WinDivert 2.2](https://reqrypt.org/windivert.html) driver can be chosen instead.
 - **Built for rollout:** installer with GUI and command line, `/silent` mode,
   Windows service, Programs and Features entry, clean uninstall.
 - **Laptops welcome:** `interfaces = auto` follows the default route (cable ↔ Wi-Fi)
@@ -16,11 +18,11 @@ flow collector such as Graylog, ntopng, nfdump, Elastic or any other NetFlow / I
 - **Collector-friendly:** accurate direction and Windows ifIndex per flow,
   Source ID / Observation Domain ID for grouping, standard IANA fields only.
 - **Local copy:** all flows are also stored as hourly CSV files (default 24 h retention).
-- **Sniff-only:** packets are never modified, dropped or injected; only headers are used.
+- **Sniff-only:** packets are never modified, dropped or injected; only their headers are read.
 
 [Download](../../releases) · [Code signing policy](CODE_SIGNING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-> Status: 1.0, early release. Tested on Windows 11, Windows 10 and Windows Server 2025 x64 with Graylog (NetFlow v9).
+> Status: 1.2, early release. Tested on Windows 11, Windows 10 and Windows Server 2025 x64 with Graylog (NetFlow v9).
 > IPv4 by default, IPv6 optional (NetFlow v9 / IPFIX). See [Tested with](#tested-with)
 > and [Known limitations](#known-limitations).
 
@@ -86,7 +88,8 @@ winflowd-setup.exe /?
 | `/extra` | additional interfaces, comma-separated |
 | `/startup` | service startup type: `auto` (default), `delayed` or `manual` (does not start with Windows) |
 | `/no-start` | do not start the service now |
-| `/forward-filter` | do not send broadcast / multicast received from other computers to the collector (still stored locally); `/no-forward-filter` turns it off. See [Many computers in one network](#many-computers-in-one-network) |
+| `/engine ndis\|windivert` | capture engine; default `ndis` (built into Windows). See [Capture engine](#capture-engine) |
+| `/forward-filter` | do not send broadcast / multicast received from other computers to the collector (still stored locally). On by default for new installations; `/no-forward-filter` turns it off. See [Many computers in one network](#many-computers-in-one-network) |
 | `/quiet` | no pause at the end |
 | `/silent` | no output at all; result in the exit code and in `%ProgramData%\winflowd\logs\setup.log` |
 
@@ -98,6 +101,24 @@ Uninstall also cleans up partial installations and leftovers (program files
 without a service, a service without files, our WinDivert driver, or data from
 an earlier installation). A WinDivert driver installed by another program is
 left in place.
+
+## Capture engine
+
+| | `ndis` (default) | `windivert` |
+|---|---|---|
+| What it is | packet capture built into Windows (NdisCap, used by `netsh trace` and `pktmon`), read via ETW | WinDivert 2.2 driver, installed with winflowd |
+| Security software | not affected | some products block it as a "vulnerable driver" (e.g. Bitdefender GravityZone Anti-Tampering) |
+| Where packets are seen | at the network adapter, below the Windows Firewall | at the IP layer, before the Windows Firewall decides |
+| `filter` setting | not used | WinDivert filter syntax |
+
+Both give the same flows. With `ndis` the installer does not copy any WinDivert
+files, and an update from an older version removes them. Only packet headers are
+kept, so high packet rates (backups, file copies) are handled. Losses, if any,
+are shown at the end of every `stats:` log line (`ndis queue drops`,
+`etw events lost`, `etw buffers lost`).
+
+Choose the engine in the installer (*Capture engine*), with `/engine`, or with
+`engine =` in `winflowd.ini` (restart the service after changing it).
 
 ## Choosing interfaces
 
@@ -128,7 +149,7 @@ cable and Wi-Fi.
 
 | What | Where |
 |---|---|
-| Program, WinDivert, configuration | `C:\Program Files\winflowd\` (`winflowd.exe`, `winflowd.ini`, `WinDivert.dll`, `WinDivert64.sys`) |
+| Program, configuration | `C:\Program Files\winflowd\` (`winflowd.exe`, `winflowd.ini`; `WinDivert.dll` and `WinDivert64.sys` only with `engine = windivert`) |
 | Local flow data | `C:\ProgramData\winflowd\data\flows-YYYY-MM-DD_HH.csv` |
 | Logs | `C:\ProgramData\winflowd\logs\winflowd-YYYY-MM-DD.log` |
 | Service | `winflowd` (LocalSystem), depends on Base Filtering Engine (BFE) |
@@ -149,7 +170,8 @@ source_id   = 1001            ; Source ID / Observation Domain ID
 [capture]
 interfaces  = auto            ; auto, or e.g.: Ethernet, Ethernet 2
 route_check = 30s             ; how often "auto" re-checks the default route
-filter      =                 ; optional WinDivert filter, e.g. tcp.DstPort != 3389
+engine      = ndis            ; ndis (built into Windows) or windivert
+filter      =                 ; optional WinDivert filter (engine = windivert), e.g. tcp.DstPort != 3389
 ipv6        = no
 
 [timeouts]
@@ -158,7 +180,7 @@ inactive = 15s
 tcp_fin  = 5s
 
 [export]
-forward_filter = no           ; yes = received broadcast/multicast is stored locally, not sent
+forward_filter = yes          ; received broadcast/multicast is stored locally, not sent
 
 [storage]
 store_flows   = yes
@@ -192,9 +214,9 @@ export packets are not counted.
   flows arrive in bursts.
 - NetFlow has no hostname field. The collector sees the sender's IP address;
   `source_name` appears in the local CSV files and logs. Use `source_id` for grouping.
-- Connection attempts blocked by the Windows Firewall are still seen (WinDivert
-  captures at the IP layer, before the firewall's decision). They appear as
-  inbound TCP flows with only the SYN flag (TCP_FLAGS = 2) and no reply.
+- Connection attempts blocked by the Windows Firewall are still seen: both engines
+  capture before the firewall's decision. They appear as inbound TCP flows with
+  only the SYN flag (TCP_FLAGS = 2) and no reply.
 
 ### Many computers in one network
 
@@ -212,8 +234,10 @@ detection), and unicast replies to LLMNR / NetBIOS / mDNS queries, for example
 from a spoofing tool, are still sent. The number of flows kept back is shown as
 `not forwarded` in the `stats:` log line.
 
-Off by default. Broadcast / multicast from devices without winflowd (printers,
-IoT, other computers) is not sent when it is on.
+On by default for new installations (updates keep the current setting).
+Broadcast / multicast from devices without winflowd (printers, IoT, other
+computers) is then not sent. In one test network 85 % of a computer's flows were
+such traffic (mostly SSDP, mDNS and NetBIOS).
 
 ## Tested with
 
@@ -222,8 +246,9 @@ IoT, other computers) is not sent when it is on.
 | Windows 11 x64 | Tested: about 10 install / update / uninstall cycles, GUI and command line (`/silent` included), service start at boot. Also tested with 1.0.2 with Avira Antivirus active (no WinDivert block) |
 | Windows 10 x64 | Tested with 1.0.2: GUI and command-line install, with Avast Antivirus active (no WinDivert block) |
 | Windows Server 2025 Standard x64 | Tested with 1.0.2 |
-| Windows Server 2016–2022 x64 | Not tested yet. Expected to work (WinDivert 2.2 supports them); reports welcome |
-| Windows on ARM64, 32-bit Windows | Not supported (WinDivert has no ARM64 driver; only an x64 build is provided) |
+| Windows Server 2016–2022 x64 | Not tested yet; reports welcome |
+| Built-in capture (`ndis`) | Tested with 1.2.0 test builds on two computers for ~35 h each, among them a domain controller with Bitdefender GravityZone (which blocks WinDivert) and a backup server with traffic peaks of ~70,000 packets/s |
+| Windows on ARM64, 32-bit Windows | Not supported (only an x64 build is provided) |
 | Graylog, *NetFlow UDP* input, NetFlow v9 | Tested |
 | Graylog, NetFlow v5 / IPFIX | Not tested in Graylog yet. Both formats are checked in the automated tests against independent decoders |
 | Other collectors (ntopng, nfdump, Elastic, …) | Not tested yet |
@@ -237,13 +262,15 @@ result in an [issue](../../issues), including what worked and what did not.
 - **Not code-signed yet.** Edge may warn when downloading (*… → Keep → Show more →
   Keep anyway*) and SmartScreen may show "Windows protected your PC" on first run
   (*More info → Run anyway*). Check the file against `SHA256SUMS.txt` from the
-  release. The bundled WinDivert driver itself is Microsoft-signed.
-- **Antivirus / EDR:** some security products flag WinDivert because malware
-  also uses it. Allow the driver by hash before a wide rollout; see [SECURITY.md](SECURITY.md).
-  If blocked, the log says `WinDivert: driver blocked`.
-- **Broadcast / multicast duplicates.** Without forward filtering, every computer
-  reports the broadcasts it receives; see [Many computers in one network](#many-computers-in-one-network).
-- **Own traffic only.** WinDivert sees this computer's own traffic. Promiscuous
+  release.
+- **WinDivert and security software** (only with `engine = windivert`): some
+  products flag WinDivert because malware also uses it, e.g. Bitdefender
+  GravityZone Anti-Tampering blocks it as a "vulnerable driver". Use the default
+  `ndis` engine there; see [SECURITY.md](SECURITY.md). If blocked, the log says
+  `WinDivert: driver blocked`.
+- **Broadcast / multicast duplicates** if forward filtering is turned off: every
+  computer reports the broadcasts it receives; see [Many computers in one network](#many-computers-in-one-network).
+- **Own traffic only.** winflowd sees this computer's own traffic. Promiscuous
   capture (other hosts' traffic from a mirror port) is not supported.
 - **No buffering while the collector is unreachable.** Flows are sent over UDP;
   if the collector cannot be reached (e.g. a laptop away from the company network),
@@ -251,7 +278,7 @@ result in an [issue](../../issues), including what worked and what did not.
 - **IPv4 by default.** IPv6 must be enabled with `ipv6 = yes` and works with
   NetFlow v9 / IPFIX only.
 - **Packet counts with large transfers.** Windows uses *large send offload*:
-  WinDivert sees fewer, larger packets than go on the wire. Byte counts are exact;
+  winflowd sees fewer, larger packets than go on the wire. Byte counts are exact;
   packet counts can be lower.
 - **No hostname in NetFlow.** The collector sees the sender's IP address and the
   Source ID; `source_name` is stored only in local data and logs.
@@ -277,9 +304,9 @@ winflowd.exe /r capture.pcapng /n 10.0.0.50:2055 /v
 
 ## Building from source
 
-Requires Go 1.22 or newer and nothing else. WinDivert binaries are in
-`third_party/windivert/`, and the administrator manifest is embedded by the
-included `tools/mksyso`.
+Requires Go 1.22 or newer and nothing else. WinDivert binaries (for the
+optional `windivert` engine) are in `third_party/windivert/`, and the
+administrator manifest is embedded by the included `tools/mksyso`.
 
 ```
 go mod tidy
@@ -295,7 +322,7 @@ builds and publishes a GitHub release automatically
 
 | Path | Contents |
 |---|---|
-| `cmd/winflowd/` | the service: WinDivert capture, flow table, NetFlow v9/v5 and IPFIX, local store |
+| `cmd/winflowd/` | the service: NDIS (ETW) and WinDivert capture, flow table, NetFlow v9/v5 and IPFIX, local store |
 | `cmd/winflowd-setup/` | installer: GUI ([lxn/walk](https://github.com/lxn/walk)) and CLI |
 | `internal/` | configuration, interface detection, service management, option parsing |
 | `tools/mksyso/` | embeds the application manifest without external tools |

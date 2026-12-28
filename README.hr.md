@@ -3,22 +3,27 @@
 *[English](README.md) | Hrvatski*
 
 NetFlow/IPFIX exporter za Windows, napravljen po uzoru na softflowd. Program hvata
-promet računala na jednoj ili više mrežnih kartica (WinDivert), slaže pakete u
+promet računala na jednoj ili više mrežnih kartica, slaže pakete u
 tokove i šalje ih kao **NetFlow v9**, **IPFIX** ili **NetFlow v5** na kolektor, npr.
 Graylog. Kopiju svih tokova čuva lokalno, zadano 24 sata. Zadano se izvozi
 samo **IPv4**.
 
-## 1. Hvatanje prometa: WinDivert (ugrađen)
+## 1. Hvatanje prometa
 
-Za hvatanje prometa koristi se [WinDivert 2.2](https://reqrypt.org/windivert.html),
-otvorena biblioteka s potpisanim driverom (LGPL v3). Ugrađena je u instalacijski
-program, pa nikakva dodatna instalacija nije potrebna i nema ograničenja broja
-računala. Driver je potpisan od strane Microsofta (Windows Hardware
-Compatibility Publisher) i radi i uz Secure Boot.
+Zadano se promet hvata **Windowsovim ugrađenim mehanizmom** (`engine = ndis`):
+NdisCap, isti koji koriste `netsh trace` i `pktmon`, čita se preko ETW sesije.
+Ne treba nikakav dodatni driver, pa ga ne blokira ni sigurnosni softver koji
+blokira drivere treće strane (npr. Bitdefender GravityZone Anti-Tampering).
+Čitaju se samo zaglavlja paketa, pa winflowd podnosi i velik promet (backup,
+kopiranje datoteka). Eventualni gubici vide se na kraju svake `stats:` linije
+u logu (`ndis queue drops`, `etw events lost`, `etw buffers lost`).
 
-Važno za uvođenje u firmi: neki antivirusni i EDR proizvodi označavaju WinDivert
-sumnjivim jer ga koristi i zlonamjerni softver. Prije šireg uvođenja dodaj driver
-na listu dopuštenih:
+Kao druga mogućnost (`engine = windivert`, u instalaciji *Capture engine* ili
+`/engine windivert`) može se koristiti [WinDivert 2.2](https://reqrypt.org/windivert.html),
+otvoreni driver potpisan od Microsofta (LGPL v3). Samo s njim radi opcija
+`filter`. Neki antivirusni i EDR proizvodi označavaju WinDivert sumnjivim jer ga
+koristi i zlonamjerni softver; Bitdefender GravityZone ga blokira kao "ranjiv
+driver". Ako ga koristiš, prije šireg uvođenja dodaj ga na listu dopuštenih:
 
 ```
 WinDivert64.sys  SHA256 8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2
@@ -27,11 +32,11 @@ WinDivert.dll    SHA256 c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194a
 
 Ako ga sigurnosni softver blokira, u logu piše `WinDivert: driver blocked`.
 
-WinDivert vidi promet ovog računala: sve što ono šalje i prima na odabranim
-karticama. Promiscuous način (tuđi promet sa switcha) nije podržan.
-Za velike TCP prijenose Windows koristi *large send offload*. Tada WinDivert
-vidi manje, ali veće pakete nego što ih ide na žicu. Broj bajtova je točan, a
-broj paketa može biti manji.
+Oba načina daju iste tokove i vide promet ovog računala: sve što ono šalje i
+prima na odabranim karticama. Promiscuous način (tuđi promet sa switcha) nije
+podržan. Za velike TCP prijenose Windows koristi *large send offload*, pa
+winflowd vidi manje, ali veće pakete nego što ih ide na žicu. Broj bajtova je
+točan, a broj paketa može biti manji.
 
 ## Brzi test bez instalacije (prijenosna verzija)
 
@@ -123,7 +128,8 @@ winflowd-setup.exe uninstall /purge /silent
 - `/interface` i `/extra` prihvaćaju naziv kartice, njezinu IP adresu ili broj
   iz popisa `interfaces`. Bez `/interface` koristi se kartica default rute.
 - Kod ažuriranja se opcije koje nisu navedene preuzimaju iz postojeće konfiguracije.
-- `/forward-filter` uključuje filtriranje prosljeđivanja (vidi *Više računala u istoj mreži* u poglavlju 7), a `/no-forward-filter` ga isključuje.
+- `/engine ndis|windivert` bira način hvatanja; zadano je `ndis` (ugrađeno u Windows), vidi poglavlje 1.
+- `/forward-filter` uključuje filtriranje prosljeđivanja (vidi *Više računala u istoj mreži* u poglavlju 7), a `/no-forward-filter` ga isključuje. Za nove instalacije je zadano uključeno.
 - `winflowd-setup.exe /?` ispisuje sve opcije.
 
 ### Source name i Source ID
@@ -188,7 +194,7 @@ Deinstalirati se može na tri načina:
 Opcija *Obriši i lokalno spremljene podatke i logove* (u CLI-ju `/purge`)
 briše i mapu `C:\ProgramData\winflowd`.
 
-Pri deinstalaciji se zaustavlja i uklanja WinDivert driver. Ako ga istodobno
+Ako je korišten WinDivert, pri deinstalaciji se zaustavlja i uklanja i njegov driver. Ako ga istodobno
 koristi neki drugi program, driver i njegova datoteka uklanjaju se pri sljedećem
 ponovnom pokretanju računala.
 
@@ -199,7 +205,7 @@ ponovnom pokretanju računala.
 | Program | `C:\Program Files\winflowd\winflowd.exe` |
 | Konfiguracija | `C:\Program Files\winflowd\winflowd.ini` |
 | Instalacijski program (za izmjene i deinstalaciju) | `C:\Program Files\winflowd\winflowd-setup.exe` |
-| WinDivert | `C:\Program Files\winflowd\WinDivert.dll`, `WinDivert64.sys`, `LICENSE-WinDivert.txt` |
+| WinDivert (samo uz `engine = windivert`) | `C:\Program Files\winflowd\WinDivert.dll`, `WinDivert64.sys`, `LICENSE-WinDivert.txt` |
 | Lokalno spremljeni tokovi | `C:\ProgramData\winflowd\data\flows-GGGG-MM-DD_HH.csv` |
 | Logovi | `C:\ProgramData\winflowd\logs\winflowd-GGGG-MM-DD.log` |
 
@@ -223,7 +229,8 @@ source_id   = 1001                  ; Source ID / Observation Domain ID (npr. je
 [capture]
 interfaces  = Ethernet, Ethernet 2  ; prva je glavna; auto, naziv kartice, IP ili broj iz -list
 route_check = 30s                   ; koliko često "auto" provjerava default rutu
-filter      =                       ; neobavezno, WinDivert sintaksa, npr. tcp.DstPort != 3389
+engine      = ndis                  ; ndis (ugrađeno u Windows) ili windivert
+filter      =                       ; neobavezno, samo uz engine = windivert, npr. tcp.DstPort != 3389
 ipv6        = no                    ; samo IPv4
 
 [timeouts]
@@ -232,7 +239,7 @@ inactive = 15s
 tcp_fin  = 5s
 
 [export]
-forward_filter = no                 ; yes = primljeni broadcast/multicast ostaje lokalno, ne šalje se
+forward_filter = yes                ; primljeni broadcast/multicast ostaje lokalno, ne šalje se
 
 [storage]
 store_flows   = yes
@@ -264,8 +271,9 @@ Datoteke starije od `retention` brišu se automatski, a provjera se radi svakih
 | Windows 11 x64 | Testirano: desetak instalacija, nadogradnji i deinstalacija, kroz GUI i naredbeni redak (uključujući `/silent`), start servisa pri bootu. Testirano i s 1.0.2 uz aktivnu Aviru (WinDivert nije blokiran) |
 | Windows 10 x64 | Testirano s 1.0.2: instalacija kroz GUI i naredbeni redak, uz aktivan Avast Antivirus (WinDivert nije blokiran) |
 | Windows Server 2025 Standard x64 | Testirano s 1.0.2 |
-| Windows Server 2016–2022 x64 | Još nije testirano. Trebalo bi raditi (WinDivert 2.2 ih podržava); povratne informacije su dobrodošle |
-| Windows na ARM64, 32-bitni Windows | Nije podržano (WinDivert nema ARM64 driver; postoji samo x64 build) |
+| Windows Server 2016–2022 x64 | Još nije testirano; povratne informacije su dobrodošle |
+| Ugrađeno hvatanje (`ndis`) | Testirano s testnim buildovima 1.2.0 na dva računala, svako oko 35 sati: domain controller s Bitdefender GravityZoneom (koji blokira WinDivert) i backup server s vrhovima od oko 70.000 paketa u sekundi |
+| Windows na ARM64, 32-bitni Windows | Nije podržano (postoji samo x64 build) |
 | Graylog, *NetFlow UDP* input, NetFlow v9 | Testirano |
 | Graylog, NetFlow v5 / IPFIX | U Graylogu još nije testirano. Oba formata provjeravaju se u automatskim testovima neovisnim dekoderima |
 | Ostali kolektori (ntopng, nfdump, Elastic, …) | Još nije testirano |
@@ -277,8 +285,8 @@ Datoteke starije od `retention` brišu se automatski, a provjera se radi svakih
   (*… → Keep → Show more → Keep anyway*), a SmartScreen pri prvom pokretanju
   prikazati "Windows protected your PC" (*More info → Run anyway*). Datoteku
   provjeri prema `SHA256SUMS.txt` iz izdanja.
-  Sam WinDivert driver potpisan je od Microsofta.
-- **Antivirus / EDR** može označiti WinDivert (vidi poglavlje 1).
+- **WinDivert i sigurnosni softver** (samo uz `engine = windivert`): neki
+  proizvodi ga blokiraju (vidi poglavlje 1). Tamo koristi zadani `ndis`.
 - **Samo vlastiti promet** računala; promiscuous način nije podržan.
 - **Nema međuspremnika dok kolektor nije dostupan.** Tokovi idu preko UDP-a; ako
   kolektor nije dostupan (npr. laptop izvan firme), kolektor ih ne dobije, ali
@@ -324,8 +332,10 @@ DHCP servera), a unicast odgovori na LLMNR, NetBIOS i mDNS upite (npr. od alata
 za lažne odgovore) također. Broj zadržanih tokova vidi se kao `not forwarded` u
 `stats:` liniji loga.
 
-Zadano je isključeno. Kad je uključeno, broadcast i multicast s uređaja bez
-winflowda (printeri, IoT, druga računala) ne šalje se kolektoru.
+Za nove instalacije zadano je uključeno (nadogradnja zadržava postojeću
+postavku). Broadcast i multicast s uređaja bez winflowda (printeri, IoT, druga
+računala) tada se ne šalje kolektoru. U jednoj testnoj mreži takav promet bio je
+85 % tokova jednog računala (uglavnom SSDP, mDNS i NetBIOS).
 
 ## 8. Ručno pokretanje i dijagnostika
 
@@ -339,7 +349,7 @@ winflowd.exe -v
 sc start winflowd
 ```
 
-- `winflowd.exe -list` ispisuje kartice, ifIndex i default rutu te provjerava ima li WinDivert datoteka.
+- `winflowd.exe -list` ispisuje kartice, ifIndex i default rutu (te provjerava WinDivert, ako su njegove datoteke tu).
 - `sc stop winflowd` zaustavlja servis.
 - `winflowd.exe -v` pokreće winflowd u konzoli s istom konfiguracijom i
   ispisuje svaki tok (Ctrl+C za kraj).
@@ -349,7 +359,7 @@ sc start winflowd
 
 Potreban je Go 1.22 ili noviji. Drugi alati nisu potrebni: manifest za
 administratorska prava ugrađuje se pomoću priloženog `tools/mksyso`, a
-WinDivert datoteke nalaze se u `third_party/windivert/`.
+WinDivert datoteke (za opcionalni `windivert` način) nalaze se u `third_party/windivert/`.
 
 ```
 go mod tidy
@@ -363,7 +373,7 @@ Verzija se čita iz datoteke `VERSION`. Rezultat se nalazi u `dist\`. Datoteka `
 
 Struktura:
 
-- `cmd/winflowd/`: servis (WinDivert hvatanje, tokovi, NetFlow v9/v5 i IPFIX, lokalno spremanje)
+- `cmd/winflowd/`: servis (NDIS/ETW i WinDivert hvatanje, tokovi, NetFlow v9/v5 i IPFIX, lokalno spremanje)
 - `cmd/winflowd-setup/`: instalacijski program (GUI s bibliotekom lxn/walk, CLI)
 - `internal/config/`: čitanje i pisanje `winflowd.ini`
 - `internal/winif/`: popis kartica i određivanje default rute

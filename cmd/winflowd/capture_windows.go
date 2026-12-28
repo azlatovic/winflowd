@@ -269,8 +269,11 @@ func listInterfaces() error {
 		}
 		fmt.Printf("%2d. %s%s\n    %s\n    ifIndex %d, %s, IP: %s\n", i+1, a.Name, mark, a.Description, a.IfIndex, state, strings.Join(ips, ", "))
 	}
-	if err := loadWinDivert(); err != nil {
-		fmt.Println("\nWARNING:", err)
+	// WinDivert files are only needed with "engine = windivert".
+	if _, err := os.Stat(filepath.Join(exeDir(), "WinDivert.dll")); err == nil {
+		if err := loadWinDivert(); err != nil {
+			fmt.Println("\nWARNING:", err)
+		}
 	}
 	return nil
 }
@@ -370,6 +373,14 @@ func openLive(specs []string, ipv6 bool, userFilter string) (PacketSource, []Liv
 	}
 	for _, m := range missing {
 		log.Printf("interface %q is not present now; capturing on the others and checking again periodically", m)
+	}
+	if captureEngine == "ndis" {
+		src, err := openNDIS(ifs, ipv6)
+		desc := "ndis (Windows packet capture) on ifIndex"
+		for _, i := range ifs {
+			desc += fmt.Sprintf(" %d", i.IfIndex)
+		}
+		return src, ifs, desc, err
 	}
 	if err := loadWinDivert(); err != nil {
 		return nil, ifs, "", err

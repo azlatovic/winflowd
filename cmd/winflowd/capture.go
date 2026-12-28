@@ -20,6 +20,7 @@ type Packet struct {
 	TS      time.Time
 	IfIndex uint32 // 0 = unknown
 	Dir     int8   // 0 = inbound, 1 = outbound, -1 = unknown
+	Len     uint32 // length on the wire when Data holds only the headers (0 = len(Data))
 }
 
 // PacketSource is implemented by live capture (WinDivert) and file readers.

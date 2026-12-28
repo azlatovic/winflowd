@@ -75,8 +75,11 @@ func cliCommand(o Options, uninstall, purge bool) string {
 	if !o.StartService {
 		parts = append(parts, "/no-start")
 	}
-	if o.ForwardFilter {
-		parts = append(parts, "/forward-filter")
+	if o.Engine == "windivert" {
+		parts = append(parts, "/engine windivert")
+	}
+	if !o.ForwardFilter {
+		parts = append(parts, "/no-forward-filter")
 	}
 	parts = append(parts, "/silent")
 	return strings.Join(parts, " ")
@@ -144,6 +147,7 @@ func runGUI(uninstallMode bool) {
 		installOpts, uninstOpts *walk.Composite
 		settingsBox             *walk.GroupBox
 		cbStartup, cbIface      *walk.ComboBox
+		cbEngine                *walk.ComboBox
 		cbProto                 *walk.ComboBox
 		chkStartNow, chkPurge   *walk.CheckBox
 		chkFwd                  *walk.CheckBox
@@ -189,6 +193,7 @@ func runGUI(uninstallMode bool) {
 			Startup:       startupIDs[max(cbStartup.CurrentIndex(), 0)],
 			StartService:  chkStartNow.Checked(),
 			ForwardFilter: chkFwd.Checked(),
+			Engine:        engineIDs[max(cbEngine.CurrentIndex(), 0)],
 		}
 		p := cbIface.CurrentIndex() - 1 // -1 = Automatic
 		if p >= 0 && p < len(adapters) {
@@ -205,7 +210,7 @@ func runGUI(uninstallMode bool) {
 	}
 	ready := func() bool {
 		return leCLI != nil && leServer != nil && leSource != nil && nePort != nil && neSourceID != nil &&
-			cbProto != nil && cbIface != nil && cbStartup != nil && chkStartNow != nil && chkPurge != nil && chkFwd != nil &&
+			cbProto != nil && cbIface != nil && cbStartup != nil && chkStartNow != nil && chkPurge != nil && chkFwd != nil && cbEngine != nil &&
 			rbUninstall != nil && settingsBox != nil && installOpts != nil && uninstOpts != nil && btnRun != nil
 	}
 	updateCLI := func() {
@@ -365,7 +370,7 @@ func runGUI(uninstallMode bool) {
 			Composite{
 				Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
 				Children: []Widget{
-					TextLabel{Text: "Installs the program, the Windows service \"winflowd\" and the WinDivert 2.2 packet capture driver (sniff-only)."},
+					TextLabel{Text: "Installs the program and the Windows service \"winflowd\". Packets are captured read-only with the capture built into Windows, or optionally the WinDivert 2.2 driver."},
 					LinkLabel{Text: `<a href="https://reqrypt.org/windivert.html">more</a>`,
 						OnLinkActivated: func(l *walk.LinkLabelLink) { openURL(l.URL()) }},
 				},
@@ -471,6 +476,12 @@ func runGUI(uninstallMode bool) {
 					Label{Text: "Additional interfaces:", Alignment: AlignHNearVNear},
 					extraList,
 
+					Label{Text: "Capture engine:"},
+					left(ComboBox{AssignTo: &cbEngine, Model: engineNames, CurrentIndex: indexOf(engineIDs, ex.Config.Engine),
+						OnCurrentIndexChanged: func() { updateCLI() }}),
+					Label{Text: ""},
+					hint("Windows built-in needs no extra driver and works with security software that blocks WinDivert."),
+
 					Label{Text: "Forward filtering:"},
 					left(CheckBox{AssignTo: &chkFwd, Text: "Don't send broadcast / multicast received from other computers",
 						Checked: ex.Config.ForwardFilter}),
@@ -528,6 +539,7 @@ func runGUI(uninstallMode bool) {
 	fitCombo(cbStartup, startupNames)
 	fitCombo(cbProto, protocols)
 	fitCombo(cbIface, comboItems)
+	fitCombo(cbEngine, engineNames)
 
 	// Keep the command line in sync with every option.
 	for _, ev := range []*walk.Event{
@@ -598,3 +610,8 @@ func fitCombo(cb *walk.ComboBox, items []string) {
 	}
 	cb.SetMinMaxSize(walk.Size{Width: w}, walk.Size{Width: w})
 }
+
+var (
+	engineIDs   = []string{"ndis", "windivert"}
+	engineNames = []string{"Windows built-in (NDIS) - recommended", "WinDivert driver"}
+)

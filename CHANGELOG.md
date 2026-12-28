@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.0
+
+- **Packet capture built into Windows is now the default** (`[capture] engine = ndis`,
+  setup `/engine`, installer *Capture engine*): NdisCap via an ETW session, the
+  capture `netsh trace` uses. No extra driver, so security software that blocks
+  WinDivert as a "vulnerable driver" (e.g. Bitdefender GravityZone
+  Anti-Tampering) is no longer a problem. The installer copies WinDivert only with
+  `engine = windivert`; an update to `ndis` removes its files and driver.
+- Only packet headers are copied (with the real packet length), into a
+  preallocated buffer: no memory allocation per packet. In a benchmark with
+  large-send-offload packets the processing cost dropped from ~16 µs to ~0.1 µs
+  per packet; a test build that copied whole packets lost ~0.6 % of packets at
+  ~70,000 packets/s.
+- Local CSV files are written in their own goroutine, so a busy disk cannot hold
+  up packet processing; larger packet queue.
+- With `ndis`, the `stats:` log line also shows `ndis queue drops`,
+  `etw events lost` and `etw buffers lost`.
+- **Forward filtering is on by default** for new installations (updates keep the
+  current setting; `/no-forward-filter` turns it off).
+- Clearer installer message when security software blocks the WinDivert driver.
+
 ## 1.1.0
 
 - **Forward filtering** (`[export] forward_filter = yes`, setup `/forward-filter`,

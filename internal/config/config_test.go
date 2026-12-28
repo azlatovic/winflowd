@@ -40,6 +40,7 @@ func TestRenderLoadRoundTrip(t *testing.T) {
 	c.Active = 90 * time.Second
 	c.BPF = "not port 3389"
 	c.ForwardFilter = true
+	c.Engine = "windivert"
 	path := filepath.Join(t.TempDir(), "winflowd.ini")
 	if err := Save(path, c); err != nil {
 		t.Fatal(err)

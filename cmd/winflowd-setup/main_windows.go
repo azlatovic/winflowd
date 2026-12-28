@@ -60,10 +60,12 @@ Commands:
       /startup        service startup type: auto (default), delayed or manual
                       (manual = does not start with Windows); /delayed-start = /startup delayed
       /no-start       do not start the service now
+      /engine         capture engine: ndis (default; built into Windows, works with
+                      security software that blocks WinDivert) or windivert
       /forward-filter don't send broadcast/multicast received from other computers
                       to the collector (still stored locally; DHCP is always sent).
-                      Avoids duplicates when many computers in one network run winflowd.
-                      /no-forward-filter turns it off; an update keeps the current setting
+                      Default on for new installations; /no-forward-filter turns it off.
+                      An update keeps the current setting
       /quiet          no pause at the end (output is still printed)
       /silent         no output at all; result goes to the exit code and to
                       %%ProgramData%%\winflowd\logs\setup.log
@@ -186,6 +188,7 @@ func cliInstall(args []string, pause *bool) int {
 	noStart := fs.Bool("no-start", false, "")
 	delayed := fs.Bool("delayed-start", false, "")
 	startup := fs.String("startup", ex.StartType, "")
+	engine := fs.String("engine", "", "")
 	fwd := fs.Bool("forward-filter", false, "")
 	noFwd := fs.Bool("no-forward-filter", false, "")
 	quiet := fs.Bool("quiet", false, "")
@@ -209,6 +212,17 @@ func cliInstall(args []string, pause *bool) int {
 		Port:          *port,
 		StartService:  !*noStart,
 		ForwardFilter: (c.ForwardFilter || *fwd) && !*noFwd,
+	}
+	o.Engine = c.Engine
+	switch e := strings.ToLower(strings.TrimSpace(*engine)); e {
+	case "":
+	case "ndis", "windivert":
+		o.Engine = e
+	default:
+		return fail(fmt.Errorf("/engine must be ndis or windivert"))
+	}
+	if o.Engine == "" {
+		o.Engine = "ndis"
 	}
 	if *fwd && *noFwd {
 		return fail(fmt.Errorf("/forward-filter and /no-forward-filter cannot be used together"))
@@ -274,10 +288,10 @@ func cliInstall(args []string, pause *bool) int {
 	}
 
 	fmt.Printf("winflowd %s - setup\n", version)
-	fmt.Printf("  %s\n  Source name : %s\n  Source ID   : %d\n  Interfaces  : %s\n  Collector   : %s:%d (%s)\n  Startup     : %s\n  Fwd filter  : %s\n  Folder      : %s\n  Data/logs   : %s\n\n",
+	fmt.Printf("  %s\n  Source name : %s\n  Source ID   : %d\n  Interfaces  : %s\n  Collector   : %s:%d (%s)\n  Startup     : %s\n  Capture     : %s\n  Fwd filter  : %s\n  Folder      : %s\n  Data/logs   : %s\n\n",
 		ex.Status(),
 		o.SourceName, o.SourceID, strings.Join(append([]string{o.Interface}, o.Extra...), ", "),
-		o.Server, o.Port, o.Protocol, svcinst.StartTypeName(o.Startup), onOff(o.ForwardFilter), ex.Paths.InstallDir, ex.Paths.DataRoot)
+		o.Server, o.Port, o.Protocol, svcinst.StartTypeName(o.Startup), engineLabel(o.Engine), onOff(o.ForwardFilter), ex.Paths.InstallDir, ex.Paths.DataRoot)
 	warnings, err := Install(o, func(s string) { fmt.Println("  " + s) })
 	for _, w := range warnings {
 		fmt.Println("WARNING:", w)
@@ -320,7 +334,7 @@ func cliUninstall(args []string, pause *bool) int {
 // setupOptions lists the command-line options so that Windows-style
 // "/server x", "/port:2055" and "/SILENT" work as well as "-server x".
 func setupOptions() []string {
-	k := []string{"server", "port", "protocol", "source-name", "source-id", "interface", "extra", "startup", "help", "h"}
+	k := []string{"server", "port", "protocol", "source-name", "source-id", "interface", "extra", "startup", "engine", "help", "h"}
 	for _, b := range []string{"no-start", "delayed-start", "forward-filter", "no-forward-filter", "quiet", "silent", "purge", "gui"} {
 		k = append(k, cliargs.Bool(b)...)
 	}
@@ -362,4 +376,11 @@ func onOff(b bool) string {
 		return "on (broadcast/multicast from other computers stored locally only)"
 	}
 	return "off"
+}
+
+func engineLabel(e string) string {
+	if e == "windivert" {
+		return "WinDivert driver"
+	}
+	return "Windows built-in (NDIS)"
 }

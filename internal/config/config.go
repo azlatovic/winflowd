@@ -40,6 +40,7 @@ type Config struct {
 	Interfaces []string      // "auto", friendly name, IP, number from -list or part of description
 	RouteCheck time.Duration // how often "auto" re-checks the default route
 	BPF        string        // extra WinDivert filter
+	Engine     string        // capture engine: ndis (default) or windivert
 	Promisc    bool          // accepted for compatibility, not used with WinDivert
 	Snaplen    int
 	IPv6       bool
@@ -92,24 +93,26 @@ func ProgramDataDir() string {
 // Default returns the built-in defaults.
 func Default() Config {
 	c := Config{
-		Port:         DefaultPort,
-		Protocol:     "netflow9",
-		SourceName:   Hostname(),
-		SourceID:     1,
-		Snaplen:      256,
-		RouteCheck:   30 * time.Second,
-		Active:       60 * time.Second,
-		Inactive:     15 * time.Second,
-		TCPFin:       5 * time.Second,
-		MaxFlows:     65536,
-		IfIndex:      1,
-		MaxPacket:    1400,
-		TmplPackets:  20,
-		TmplInterval: 60 * time.Second,
-		StoreFlows:   true,
-		Retention:    24 * time.Hour,
-		LogRetention: 7 * 24 * time.Hour,
-		StatsEvery:   5 * time.Minute,
+		Port:          DefaultPort,
+		Protocol:      "netflow9",
+		SourceName:    Hostname(),
+		SourceID:      1,
+		Snaplen:       256,
+		RouteCheck:    30 * time.Second,
+		Engine:        "ndis",
+		ForwardFilter: true,
+		Active:        60 * time.Second,
+		Inactive:      15 * time.Second,
+		TCPFin:        5 * time.Second,
+		MaxFlows:      65536,
+		IfIndex:       1,
+		MaxPacket:     1400,
+		TmplPackets:   20,
+		TmplInterval:  60 * time.Second,
+		StoreFlows:    true,
+		Retention:     24 * time.Hour,
+		LogRetention:  7 * 24 * time.Hour,
+		StatsEvery:    5 * time.Minute,
 	}
 	if base := ProgramDataDir(); base != "" {
 		c.DataDir = filepath.Join(base, "data")
@@ -253,6 +256,7 @@ func Load(path string, c *Config) error {
 		"capture.promisc":     boolean(&c.Promisc),
 		"capture.snaplen":     integer(&c.Snaplen),
 		"capture.ipv6":        boolean(&c.IPv6),
+		"capture.engine":      str(&c.Engine),
 		"capture.local":       str(&c.Local),
 
 		"timeouts.active":   dur(&c.Active),
@@ -372,6 +376,14 @@ func (c *Config) Normalize() error {
 	}
 	if !ValidHost(c.Server) {
 		return fmt.Errorf("collector server %q is not a valid IP address or host name", c.Server)
+	}
+	switch e := strings.ToLower(strings.TrimSpace(c.Engine)); e {
+	case "windivert":
+		c.Engine = "windivert"
+	case "", "ndis":
+		c.Engine = "ndis"
+	default:
+		return fmt.Errorf("unknown capture engine %q (use ndis or windivert)", c.Engine)
 	}
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("collector port %d out of range", c.Port)

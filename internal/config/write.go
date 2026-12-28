@@ -55,6 +55,10 @@ func Render(c Config) string {
 	w("filter      = %s", c.BPF)
 	w("; IPv6 flows: no = IPv4 only, yes = IPv4 + IPv6 (netflow9 and ipfix)")
 	w("ipv6        = %s", yesno(c.IPv6))
+	w("; Capture engine: ndis (default; packet capture built into Windows, no extra\n" +
+		"; driver, works with security software that blocks WinDivert; 'filter' is not\n" +
+		"; used) or windivert (WinDivert driver; supports 'filter')")
+	w("engine      = %s", engineName(c.Engine))
 	w("; Extra local addresses/networks used to decide flow direction, e.g. 10.0.0.0/8")
 	w("local       = %s", c.Local)
 	w("")
@@ -80,7 +84,8 @@ func Render(c Config) string {
 	w("template_interval = %s", FormatDuration(c.TmplInterval))
 	w("; Forward filtering: yes = broadcast/multicast received from other computers\n" +
 		"; is not sent to the collector (it is still stored locally). Avoids the same\n" +
-		"; broadcast being reported by every computer in the network. DHCP is always sent.")
+		"; broadcast being reported by every computer in the network. DHCP is always sent.\n" +
+		"; Default: yes.")
 	w("forward_filter    = %s", yesno(c.ForwardFilter))
 	w("")
 	w("[storage]")
@@ -113,4 +118,11 @@ func Save(path string, c Config) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+func engineName(e string) string {
+	if e == "" {
+		return "ndis"
+	}
+	return e
 }

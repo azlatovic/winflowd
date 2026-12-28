@@ -32,6 +32,8 @@ var version = "dev" // set at build time: -ldflags "-X main.version=..."
 
 // Indirections so tests can simulate interfaces and route changes.
 var (
+	captureEngine     = "ndis" // set from the configuration in run()
+	verboseLog        bool
 	openLiveFn        = openLive
 	wantedIfIndexesFn = wantedIfIndexes
 )
@@ -93,6 +95,7 @@ func main() {
 	})
 	fs.BoolVar(&o.noStore, "no-store", false, "do not store flows locally")
 	fs.BoolVar(&c.Verbose, "v", c.Verbose, "verbose: log every exported flow")
+	fs.StringVar(&c.Engine, "engine", c.Engine, "capture engine: ndis (built into Windows, default) or windivert")
 	fs.DurationVar(&c.StatsEvery, "stats", c.StatsEvery, "log statistics this often (0 = never)")
 	fs.BoolVar(&o.version, "version", false, "print version and exit")
 	fs.Usage = func() {
@@ -161,7 +164,7 @@ func main() {
 // winflowdOptions lists the options for Windows-style parsing (/list, /c:x).
 func winflowdOptions() []string {
 	k := []string{"c", "r", "n", "i", "proto", "source-name", "source-id", "f", "inactive", "active", "fin",
-		"data-dir", "log-dir", "retention", "stats", "help", "h"}
+		"data-dir", "log-dir", "retention", "stats", "engine", "help", "h"}
 	for _, b := range []string{"list", "ipv6", "forward-filter", "no-store", "v", "version"} {
 		k = append(k, cliargs.Bool(b)...)
 	}
@@ -278,6 +281,10 @@ func run(ctx context.Context, c *config.Config, o options) error {
 
 	// Open the capture source.
 	live := o.readFile == ""
+	captureEngine, verboseLog = c.Engine, c.Verbose
+	if live && c.Engine == "ndis" && c.BPF != "" {
+		log.Printf("capture engine ndis: the 'filter' setting is not used")
+	}
 	var src PacketSource
 	var ifs []LiveInfo
 	var filter string
@@ -367,6 +374,22 @@ func run(ctx context.Context, c *config.Config, o options) error {
 		}
 		defer store.Close()
 	}
+	// Local CSV writes run in their own goroutine, so that a slow disk (e.g.
+	// during a backup) never holds up packet processing.
+	var storeCh chan []*Flow
+	if store != nil {
+		storeCh = make(chan []*Flow, 4096)
+		storeDone := make(chan struct{})
+		go func() {
+			defer close(storeDone)
+			for flows := range storeCh {
+				if err := store.Write(flows); err != nil {
+					log.Printf("local store error: %v", err)
+				}
+			}
+		}()
+		defer func() { close(storeCh); <-storeDone }()
+	}
 
 	families := "IPv4 only"
 	if c.IPv6 {
@@ -408,16 +431,14 @@ func run(ctx context.Context, c *config.Config, o options) error {
 				log.Printf("export error: %v", err)
 			}
 		}
-		if store != nil {
-			if err := store.Write(flows); err != nil {
-				log.Printf("local store error: %v", err)
-			}
+		if storeCh != nil {
+			storeCh <- flows
 		}
 	}
 	defaultIf := ifs[0].IfIndex
 	accept := func(dec *Decoder, p Packet) (PacketInfo, bool) {
 		cnt.packets.Add(1)
-		pi, ok := dec.Decode(p.Data, p.TS)
+		pi, ok := dec.Decode(p.Data, p.Len, p.TS)
 		if !ok {
 			cnt.nonIP.Add(1)
 			return pi, false
@@ -438,11 +459,16 @@ func run(ctx context.Context, c *config.Config, o options) error {
 		}
 		return pi, true
 	}
+	var captureLoss func() string // extra loss counters of the capture engine
 	logStats := func() {
 		fl, pk, se := exp.Counters()
-		log.Printf("stats: packets %d (non-IP %d, IPv6 ignored %d, own export %d, queue drops %d), active flows %d, flows created %d, evicted %d, exported %d flows in %d packets, send errors %d, not forwarded %d",
+		extra := ""
+		if captureLoss != nil {
+			extra = ", " + captureLoss()
+		}
+		log.Printf("stats: packets %d (non-IP %d, IPv6 ignored %d, own export %d, queue drops %d), active flows %d, flows created %d, evicted %d, exported %d flows in %d packets, send errors %d, not forwarded %d%s",
 			cnt.packets.Load(), cnt.nonIP.Load(), cnt.ipv6.Load(), cnt.self.Load(), cnt.chanDrops.Load(), table.Len(), table.Created, table.Evicted,
-			fl, pk, se, cnt.notForwarded.Load())
+			fl, pk, se, cnt.notForwarded.Load(), extra)
 	}
 
 	if !live {
@@ -480,7 +506,7 @@ func run(ctx context.Context, c *config.Config, o options) error {
 	// Live capture: a reader goroutine feeds the goroutine that owns the
 	// table. With "auto" the capture is reopened when the default route moves
 	// to another interface (e.g. a laptop switching from cable to Wi-Fi).
-	pkts := make(chan PacketInfo, 16384)
+	pkts := make(chan PacketInfo, 65536)
 	readErr := make(chan error, 2)
 	type reader struct {
 		src  PacketSource
@@ -488,6 +514,11 @@ func run(ctx context.Context, c *config.Config, o options) error {
 	}
 	startReader := func(src PacketSource, dec *Decoder) *reader {
 		r := &reader{src: src, done: make(chan struct{})}
+		if lr, ok := src.(interface{ LossStats() string }); ok {
+			captureLoss = lr.LossStats
+		} else {
+			captureLoss = nil
+		}
 		go func() {
 			defer close(r.done)
 			for {
@@ -624,7 +655,11 @@ func logCapture(ifs []LiveInfo, filter string, auto bool) {
 		}
 		log.Printf("capturing on %q (ifIndex %d)%s, addresses %v", i.FriendlyName, i.IfIndex, note, i.Addrs)
 	}
-	log.Printf("WinDivert filter: %s", filter)
+	if strings.HasPrefix(filter, "ndis") {
+		log.Printf("capture engine: %s", filter)
+	} else {
+		log.Printf("WinDivert filter: %s", filter)
+	}
 }
 
 func ifaceNames(ifs []LiveInfo) []string {
