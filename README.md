@@ -117,6 +117,14 @@ kept, so high packet rates (backups, file copies) are handled. Losses, if any,
 are shown at the end of every `stats:` log line (`ndis queue drops`,
 `etw events lost`, `etw buffers lost`).
 
+Some VPN and tunnel adapters are not seen by `ndis`: the Windows capture filter
+does not attach to adapters that carry only IP packets, such as **WireGuard**
+tunnels (check with `Get-NetAdapterBinding -Name <adapter> -AllBindings`:
+`ms_ndiscap` is missing). If a selected interface delivers no packets in the
+first 30 s, the log says `ndis capture: no packets on "..."`. Use `windivert`
+for such adapters: it captures every adapter at the IP layer. The encrypted
+tunnel traffic itself is still seen with `ndis` on the physical adapter.
+
 Choose the engine in the installer (*Capture engine*), with `/engine`, or with
 `engine =` in `winflowd.ini` (restart the service after changing it).
 
@@ -247,6 +255,7 @@ such traffic (mostly SSDP, mDNS and NetBIOS).
 | Windows 10 x64 | Tested with 1.0.2: GUI and command-line install, with Avast Antivirus active (no WinDivert block) |
 | Windows Server 2025 Standard x64 | Tested with 1.0.2 |
 | Windows Server 2016–2022 x64 | Not tested yet; reports welcome |
+| WireGuard tunnel adapter | Captured with `windivert`; not seen by `ndis` (see [Capture engine](#capture-engine)) |
 | Built-in capture (`ndis`) | Tested with 1.2.0 test builds on two computers for ~35 h each, among them a domain controller with Bitdefender GravityZone (which blocks WinDivert) and a backup server with traffic peaks of ~70,000 packets/s |
 | Windows on ARM64, 32-bit Windows | Not supported (only an x64 build is provided) |
 | Graylog, *NetFlow UDP* input, NetFlow v9 | Tested |

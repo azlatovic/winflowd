@@ -272,6 +272,8 @@ func ensureNdisCap() error {
 type ndisSource struct {
 	id     uintptr
 	want   map[uint32]bool
+	raw    map[uint32]bool   // adapters that carry IP packets without an Ethernet header (VPN tunnels)
+	names  map[uint32]string // selected interfaces, for diagnostics
 	ipv6   bool
 	ch     chan Packet
 	handle uint64 // consumer handle
@@ -296,6 +298,7 @@ type ndisSource struct {
 	ok      atomic.Uint64
 	seenMu  sync.Mutex
 	seen    map[uint32]uint64 // ifIndex -> packets (diagnostics, first 30 s)
+	got     map[uint32]uint64 // selected ifIndex -> packets kept (diagnostics)
 	seenOn  atomic.Bool
 }
 
@@ -396,14 +399,6 @@ func (s *ndisSource) event(rec *eventRecord) {
 	complete := end || !start // a single-event packet may carry neither flag
 	if start || !s.active {
 		s.hlen, s.wire = 0, 0
-		if kw&kwMediaWWAN != 0 { // raw IP: add an Ethernet header for the decoder
-			s.hdr = [ndisHdrMax]byte{}
-			s.hdr[12], s.hdr[13] = 0x08, 0x00
-			if len(frag) > 0 && frag[0]>>4 == 6 {
-				s.hdr[12], s.hdr[13] = 0x86, 0xDD
-			}
-			s.hlen, s.wire = 14, 14
-		}
 		s.active, s.curIf, s.curTS = true, ifIdx, filetimeToTime(rec.EventHeader.TimeStamp)
 		s.curDir = -1
 		if kw&kwSend != 0 {
@@ -418,13 +413,34 @@ func (s *ndisSource) event(rec *eventRecord) {
 		return // more fragments of this packet follow
 	}
 	s.active = false
-	if !s.isIP(s.hdr[:s.hlen]) {
+	h, wire := s.hdr[:s.hlen], s.wire
+	slot := s.ring[s.next*ndisHdrMax : s.next*ndisHdrMax+ndisHdrMax]
+	var m int
+	switch {
+	case !s.raw[s.curIf] && kw&kwMediaWWAN == 0 && s.isIP(h):
+		m = copy(slot, h)
+	case looksRawIP(h, wire) && (s.raw[s.curIf] || kw&kwMediaWWAN != 0 || !isEthernetType(h)):
+		// IP packet without an Ethernet header: add one for the decoder.
+		clear(slot[:14])
+		slot[12], slot[13] = 0x08, 0x00
+		if h[0]>>4 == 6 {
+			if !s.ipv6 {
+				return
+			}
+			slot[12], slot[13] = 0x86, 0xDD
+		}
+		m = 14 + copy(slot[14:], h)
+		wire += 14
+	default:
 		return
 	}
-	slot := s.ring[s.next*ndisHdrMax : s.next*ndisHdrMax+ndisHdrMax]
-	m := copy(slot, s.hdr[:s.hlen])
+	if s.seenOn.Load() {
+		s.seenMu.Lock()
+		s.got[s.curIf]++
+		s.seenMu.Unlock()
+	}
 	select {
-	case s.ch <- Packet{Data: slot[:m], Len: s.wire, TS: s.curTS, IfIndex: s.curIf, Dir: s.curDir}:
+	case s.ch <- Packet{Data: slot[:m], Len: wire, TS: s.curTS, IfIndex: s.curIf, Dir: s.curDir}:
 		s.ok.Add(1)
 		if s.next++; s.next == ndisQueueLen+2 {
 			s.next = 0
@@ -469,8 +485,19 @@ func (s *ndisSource) diagnostics() {
 		} else {
 			log.Printf("ndis capture: no packets on the selected interface(s) in 30 s; packets were seen on ifIndex %v", idx)
 		}
-	} else if verboseLog {
-		log.Printf("ndis capture: first 30 s ok, %d packets; ifIndex seen %v", s.ok.Load(), idx)
+	} else {
+		s.seenMu.Lock()
+		for i, name := range s.names {
+			if s.got[i] == 0 {
+				log.Printf("ndis capture: no packets on %q (ifIndex %d) in 30 s. If it had traffic, the Windows "+
+					"capture may not support this adapter type (e.g. some VPN or tunnel adapters); engine = windivert "+
+					"captures them at the IP layer", name, i)
+			}
+		}
+		s.seenMu.Unlock()
+		if verboseLog {
+			log.Printf("ndis capture: first 30 s ok, %d packets; ifIndex seen %v", s.ok.Load(), idx)
+		}
 	}
 }
 
@@ -498,10 +525,21 @@ func openNDIS(ifs []LiveInfo, ipv6 bool) (PacketSource, error) {
 		id: ndisNextID.Add(1), want: map[uint32]bool{}, ipv6: ipv6,
 		ch: make(chan Packet, ndisQueueLen), done: make(chan struct{}),
 		ring: make([]byte, (ndisQueueLen+2)*ndisHdrMax),
-		seen: map[uint32]uint64{},
+		seen: map[uint32]uint64{}, got: map[uint32]uint64{},
+		raw: map[uint32]bool{}, names: map[uint32]string{},
+	}
+	types := map[uint32]uint32{}
+	for _, a := range allAdapters() {
+		types[a.IfIndex] = a.Type
 	}
 	for _, i := range ifs {
 		s.want[i.IfIndex] = true
+		s.names[i.IfIndex] = i.FriendlyName
+		// Ethernet (6) and Wi-Fi (71) frames have an Ethernet header at this
+		// layer; tunnels (WireGuard, other VPNs) and mobile broadband do not.
+		if t, ok := types[i.IfIndex]; ok && t != 6 && t != 71 {
+			s.raw[i.IfIndex] = true
+		}
 	}
 	s.seenOn.Store(true)
 	ndisSources.Store(s.id, s)

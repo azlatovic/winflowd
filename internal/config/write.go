@@ -29,13 +29,13 @@ func Render(c Config) string {
 	w("")
 	w("[collector]")
 	w("; NetFlow collector (IP address or FQDN), e.g. Graylog")
-	w("server      = %s", c.Server)
+	w("server      = %s", iniValue(c.Server))
 	w("; UDP port of the collector input (usually 2055 for NetFlow, 4739 for IPFIX)")
 	w("port        = %d", c.Port)
 	w("; Export protocol: netflow9 (recommended), ipfix, or netflow5 (IPv4 only)")
 	w("protocol    = %s", c.Protocol)
 	w("; Name of this source (default: computer name). Written to local data and logs.")
-	w("source_name = %s", c.SourceName)
+	w("source_name = %s", iniValue(c.SourceName))
 	w("; Source ID = Observation Domain ID (0-4294967295), e.g. one number per site or")
 	w("; department for grouping in the collector. NetFlow v9 / IPFIX: sent in every")
 	w("; packet header and in every flow record (field 149 observationDomainId).")
@@ -48,11 +48,11 @@ func Render(c Config) string {
 	w("; number from \"winflowd.exe -list\" or part of the adapter description.")
 	w("; auto (or empty) = the interface of the default route; it is re-checked every")
 	w("; route_check and capture moves when the route moves (laptops: cable <-> Wi-Fi).")
-	w("interfaces  = %s", strings.Join(c.Interfaces, ", "))
+	w("interfaces  = %s", iniValue(strings.Join(c.Interfaces, ", ")))
 	w("route_check = %s", FormatDuration(c.RouteCheck))
 	w("; Optional extra WinDivert filter, e.g.: tcp.DstPort != 3389 and tcp.SrcPort != 3389")
 	w("; Syntax: https://reqrypt.org/windivert-doc.html#filter_language")
-	w("filter      = %s", c.BPF)
+	w("filter      = %s", iniValue(c.BPF))
 	w("; IPv6 flows: no = IPv4 only, yes = IPv4 + IPv6 (netflow9 and ipfix)")
 	w("ipv6        = %s", yesno(c.IPv6))
 	w("; Capture engine: ndis (default; packet capture built into Windows, no extra\n" +
@@ -125,4 +125,20 @@ func engineName(e string) string {
 		return "ndis"
 	}
 	return e
+}
+
+// iniValue quotes a value that would otherwise be cut by the parser: an
+// inline comment starts at " ;" or " #", which adapter names such as
+// "vEthernet (... ) #2 - Virtual Switch" contain.
+func iniValue(v string) string {
+	if strings.Contains(v, " ;") || strings.Contains(v, " #") || strings.Contains(v, "\t;") ||
+		strings.Contains(v, "\t#") || strings.HasPrefix(v, "\"") || strings.HasPrefix(v, "'") {
+		if !strings.Contains(v, "\"") {
+			return "\"" + v + "\""
+		}
+		if !strings.Contains(v, "'") {
+			return "'" + v + "'"
+		}
+	}
+	return v
 }

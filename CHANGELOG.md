@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.3.0
+
+- Installer: settings are split into three tabs (Collector, Interfaces, Options),
+  so the window fits on small screens (e.g. 1366 x 768 with 125 % scaling). The
+  action, the buttons and the equivalent command line stay visible. A missing
+  collector opens the Collector tab. More than five additional interfaces
+  scroll.
+- Documented: the built-in Windows capture does not see WireGuard tunnel
+  adapters (the Windows capture filter does not bind to IP-only adapters); use
+  the WinDivert engine for them.
+
+## 1.2.1
+
+- Fix: interface names containing " #" (e.g. Hyper-V
+  `vEthernet (... ) #2 - Virtual Switch`) cut the `interfaces` line in
+  winflowd.ini at that point, so additional interfaces after it were lost: the
+  service did not capture on them and the installer did not show them as
+  selected. Such values are now written in quotes.
+- Built-in capture (`ndis`): IP packets without an Ethernet header (adapters
+  that carry only IP) are recognised. If a selected interface delivers no
+  packets in the first 30 s, the log names it.
+
 ## 1.2.0
 
 - **Packet capture built into Windows is now the default** (`[capture] engine = ndis`,

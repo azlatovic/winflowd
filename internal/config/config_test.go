@@ -87,3 +87,24 @@ func TestValidHost(t *testing.T) {
 		}
 	}
 }
+
+func TestInterfaceNameWithHash(t *testing.T) {
+	c := Default()
+	c.Server = "10.10.200.100"
+	c.SourceName = "SRV ; test"
+	c.Interfaces = []string{"vEthernet (QLogic BCM5709C Gigabit Ethernet (NDIS VBD Client) #2 - Virtual Switch)", "SRTRSRemoteBackupSite"}
+	path := filepath.Join(t.TempDir(), "w.ini")
+	if err := Save(path, c); err != nil {
+		t.Fatal(err)
+	}
+	got := Default()
+	if err := Load(path, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Interfaces, c.Interfaces) {
+		t.Fatalf("interfaces = %q, want %q", got.Interfaces, c.Interfaces)
+	}
+	if got.SourceName != c.SourceName {
+		t.Fatalf("source name = %q", got.SourceName)
+	}
+}

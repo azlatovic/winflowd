@@ -35,12 +35,6 @@ func indexOf(list []string, v string) int {
 	return 0
 }
 
-func openURL(url string) {
-	verb, _ := windows.UTF16PtrFromString("open")
-	u, _ := windows.UTF16PtrFromString(url)
-	windows.ShellExecute(0, verb, u, nil, nil, windows.SW_SHOWNORMAL)
-}
-
 // cliCommand returns the winflowd-setup command line equivalent to the
 // choices made in the GUI.
 func cliCommand(o Options, uninstall, purge bool) string {
@@ -144,8 +138,10 @@ func runGUI(uninstallMode bool) {
 	var (
 		mw                      *walk.MainWindow
 		rbInstall, rbUninstall  *walk.RadioButton
-		installOpts, uninstOpts *walk.Composite
-		settingsBox             *walk.GroupBox
+		uninstOpts              *walk.Composite
+		tabs                    *walk.TabWidget
+		pageCollector           *walk.TabPage
+		pageIfaces, pageOptions *walk.TabPage
 		cbStartup, cbIface      *walk.ComboBox
 		cbEngine                *walk.ComboBox
 		cbProto                 *walk.ComboBox
@@ -167,13 +163,14 @@ func runGUI(uninstallMode bool) {
 		for i := range adapters {
 			boxes = append(boxes, CheckBox{AssignTo: &extraChecks[i], Text: labels[i], Checked: extraSel[i]})
 		}
-		// All interfaces visible at once; only an unusually long list scrolls.
+		// Up to five interfaces are shown at once; a longer list scrolls, so the
+		// window keeps its height on small screens.
 		list := VBox{MarginsZero: true, Alignment: AlignHNearVNear}
-		if len(adapters) > 8 {
+		if len(adapters) > 5 {
 			extraList = ScrollView{
 				HorizontalFixed: true,
-				MinSize:         Size{Height: 8 * 26},
-				MaxSize:         Size{Height: 8 * 26},
+				MinSize:         Size{Height: 5 * 26},
+				MaxSize:         Size{Height: 5 * 26},
 				Layout:          list,
 				Children:        boxes,
 			}
@@ -211,11 +208,19 @@ func runGUI(uninstallMode bool) {
 	ready := func() bool {
 		return leCLI != nil && leServer != nil && leSource != nil && nePort != nil && neSourceID != nil &&
 			cbProto != nil && cbIface != nil && cbStartup != nil && chkStartNow != nil && chkPurge != nil && chkFwd != nil && cbEngine != nil &&
-			rbUninstall != nil && settingsBox != nil && installOpts != nil && uninstOpts != nil && btnRun != nil
+			rbUninstall != nil && tabs != nil && pageCollector != nil && pageIfaces != nil && pageOptions != nil &&
+			uninstOpts != nil && btnRun != nil
 	}
 	updateCLI := func() {
 		if ready() {
 			leCLI.SetText(cliCommand(options(), rbUninstall.Checked(), chkPurge.Checked()))
+		}
+	}
+	// setSettingsEnabled enables or disables the tabs and their contents.
+	setSettingsEnabled := func(on bool) {
+		tabs.SetEnabled(on)
+		for _, pg := range []*walk.TabPage{pageCollector, pageIfaces, pageOptions} {
+			pg.SetEnabled(on)
 		}
 	}
 	updateMode := func() {
@@ -228,8 +233,7 @@ func runGUI(uninstallMode bool) {
 		if rbInstall.Checked() == un {
 			rbInstall.SetChecked(!un)
 		}
-		installOpts.SetEnabled(!un)
-		settingsBox.SetEnabled(!un)
+		setSettingsEnabled(!un)
 		uninstOpts.SetEnabled(un)
 		switch {
 		case un:
@@ -272,9 +276,8 @@ func runGUI(uninstallMode bool) {
 		rbInstall.SetEnabled(!busy)
 		rbUninstall.SetEnabled(!busy && ex.AnyTrace())
 		if busy {
-			installOpts.SetEnabled(false)
 			uninstOpts.SetEnabled(false)
-			settingsBox.SetEnabled(false)
+			setSettingsEnabled(false)
 		} else {
 			updateMode()
 		}
@@ -286,6 +289,7 @@ func runGUI(uninstallMode bool) {
 	doInstall := func() {
 		o := options()
 		fail := func(msg string, focus walk.Widget) {
+			tabs.SetCurrentIndex(0) // all checked fields are on the Collector tab
 			walk.MsgBox(mw, "winflowd", msg, walk.MsgBoxIconWarning)
 			if focus != nil {
 				focus.SetFocus()
@@ -361,55 +365,32 @@ func runGUI(uninstallMode bool) {
 	err := MainWindow{
 		AssignTo: &mw,
 		Title:    "winflowd " + version + " Setup",
-		MinSize:  Size{Width: 660, Height: 640},
-		Size:     Size{Width: 740, Height: 720},
+		MinSize:  Size{Width: 640, Height: 480},
+		Size:     Size{Width: 740, Height: 560},
 		Layout:   VBox{Alignment: AlignHNearVNear},
 		Children: []Widget{
 			Label{Text: "winflowd - NetFlow exporter for Windows", Font: Font{PointSize: 12, Bold: true}},
 			TextLabel{Text: ex.Status()},
-			Composite{
-				Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
-				Children: []Widget{
-					TextLabel{Text: "Installs the program and the Windows service \"winflowd\". Packets are captured read-only with the capture built into Windows, or optionally the WinDivert 2.2 driver."},
-					LinkLabel{Text: `<a href="https://reqrypt.org/windivert.html">more</a>`,
-						OnLinkActivated: func(l *walk.LinkLabelLink) { openURL(l.URL()) }},
-				},
-			},
 
 			GroupBox{
 				Title:  "Action",
-				Layout: HBox{Alignment: AlignHNearVNear, Spacing: 48},
+				Layout: HBox{Alignment: AlignHNearVCenter, Spacing: 48},
 				Children: []Widget{
+					RadioButtonGroup{Buttons: []RadioButton{
+						{AssignTo: &rbInstall, Text: "Install / update", OnClicked: func() { setAction(false) }},
+					}},
 					Composite{
-						Layout: VBox{MarginsZero: true, Alignment: AlignHNearVNear},
-						Children: []Widget{
-							RadioButtonGroup{Buttons: []RadioButton{
-								{AssignTo: &rbInstall, Text: "Install / update", OnClicked: func() { setAction(false) }},
-							}},
-							Composite{
-								AssignTo: &installOpts,
-								Layout:   VBox{Margins: Margins{Left: 24}, Alignment: AlignHNearVNear},
-								Children: []Widget{
-									Label{Text: "Startup type:"},
-									ComboBox{AssignTo: &cbStartup, Model: startupNames, CurrentIndex: indexOf(startupIDs, ex.StartType),
-										OnCurrentIndexChanged: func() { updateCLI() }},
-									CheckBox{AssignTo: &chkStartNow, Text: "Start the service now", Checked: true},
-								},
-							},
-						},
-					},
-					Composite{
-						Layout: VBox{MarginsZero: true, Alignment: AlignHNearVNear},
+						Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter, Spacing: 24},
 						Children: []Widget{
 							RadioButtonGroup{Buttons: []RadioButton{
 								{AssignTo: &rbUninstall, Text: "Uninstall", OnClicked: func() { setAction(true) }},
 							}},
 							Composite{
 								AssignTo: &uninstOpts,
-								Layout:   VBox{Margins: Margins{Left: 24}, Alignment: AlignHNearVNear},
+								Layout:   HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
 								Children: []Widget{
-									CheckBox{AssignTo: &chkPurge, Checked: onlyLeftovers, Text: "Also delete local data and logs"},
-									hint("    " + ex.Paths.DataRoot),
+									CheckBox{AssignTo: &chkPurge, Checked: onlyLeftovers, Text: "Also delete local data and logs",
+										ToolTipText: ex.Paths.DataRoot},
 								},
 							},
 						},
@@ -418,90 +399,123 @@ func runGUI(uninstallMode bool) {
 				},
 			},
 
-			GroupBox{
-				AssignTo: &settingsBox,
-				Title:    "Settings",
-				Layout:   Grid{Columns: 2, Alignment: AlignHNearVCenter},
-				Children: []Widget{
-					Label{Text: "NetFlow collector *"},
-					left(LineEdit{AssignTo: &leServer, Text: ex.Config.Server, CueBanner: "IP address or FQDN",
-						MinSize: Size{Width: 240}, MaxSize: Size{Width: 240}}),
-
-					Label{Text: "Protocol / port *"},
-					Composite{
-						Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
+			TabWidget{
+				AssignTo: &tabs,
+				Pages: []TabPage{
+					{
+						AssignTo: &pageCollector,
+						Title:    "Collector *",
+						Layout:   Grid{Columns: 2, Alignment: AlignHNearVNear},
 						Children: []Widget{
-							ComboBox{AssignTo: &cbProto, Model: protocols, CurrentIndex: indexOf(protocolIDs, ex.Config.Protocol),
-								OnCurrentIndexChanged: func() {
-									// Switch between the usual ports (2055 NetFlow, 4739 IPFIX)
-									// unless the user has typed a different one.
-									if nePort == nil || cbProto == nil {
-										return
-									}
-									cur := int(nePort.Value())
-									if cur == config.DefaultPort || cur == config.DefaultIPFIXPort {
-										nePort.SetValue(float64(config.DefaultPortFor(protocolIDs[max(cbProto.CurrentIndex(), 0)])))
-									}
-									updateCLI()
-								}},
-							Label{Text: "UDP port:"},
-							NumberEdit{AssignTo: &nePort, Value: float64(port), MinValue: 1, MaxValue: 65535, Decimals: 0, MinSize: Size{Width: 55}, MaxSize: Size{Width: 55}},
-							HSpacer{},
+							Label{Text: "NetFlow collector *"},
+							left(LineEdit{AssignTo: &leServer, Text: ex.Config.Server, CueBanner: "IP address or FQDN",
+								MinSize: Size{Width: 240}, MaxSize: Size{Width: 240}}),
+
+							Label{Text: "Protocol / port *"},
+							Composite{
+								Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
+								Children: []Widget{
+									ComboBox{AssignTo: &cbProto, Model: protocols, CurrentIndex: indexOf(protocolIDs, ex.Config.Protocol),
+										OnCurrentIndexChanged: func() {
+											// Switch between the usual ports (2055 NetFlow, 4739 IPFIX)
+											// unless the user has typed a different one.
+											if nePort == nil || cbProto == nil {
+												return
+											}
+											cur := int(nePort.Value())
+											if cur == config.DefaultPort || cur == config.DefaultIPFIXPort {
+												nePort.SetValue(float64(config.DefaultPortFor(protocolIDs[max(cbProto.CurrentIndex(), 0)])))
+											}
+											updateCLI()
+										}},
+									Label{Text: "UDP port:"},
+									NumberEdit{AssignTo: &nePort, Value: float64(port), MinValue: 1, MaxValue: 65535, Decimals: 0, MinSize: Size{Width: 55}, MaxSize: Size{Width: 55}},
+									HSpacer{},
+								},
+							},
+
+							VSpacer{ColumnSpan: 2, Size: 6},
+
+							Label{Text: "Source ID:"},
+							Composite{
+								Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
+								Children: []Widget{
+									NumberEdit{AssignTo: &neSourceID, Value: float64(ex.Config.SourceID), MinValue: 0, MaxValue: 4294967295, Decimals: 0,
+										MinSize: Size{Width: 90}, MaxSize: Size{Width: 90}},
+									HSpacer{},
+								},
+							},
+							Label{Text: ""},
+							hint("Sent with every flow, to group computers in the collector. Range 0-4294967295 (NetFlow v5: 0-255)."),
+
+							Label{Text: "Source name:"},
+							left(LineEdit{AssignTo: &leSource, Text: source, MinSize: Size{Width: 200}, MaxSize: Size{Width: 200}}),
+							Label{Text: ""},
+							hint("Stored in local data and logs only; not sent via NetFlow / IPFIX."),
+
+							Label{Text: ""},
+							hint("* required"),
+							VSpacer{ColumnSpan: 2},
 						},
 					},
-
-					VSpacer{ColumnSpan: 2, Size: 6},
-
-					Label{Text: "Source ID:"},
-					Composite{
-						Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
+					{
+						AssignTo: &pageIfaces,
+						Title:    "Interfaces",
+						Layout:   Grid{Columns: 2, Alignment: AlignHNearVNear},
 						Children: []Widget{
-							NumberEdit{AssignTo: &neSourceID, Value: float64(ex.Config.SourceID), MinValue: 0, MaxValue: 4294967295, Decimals: 0,
-								MinSize: Size{Width: 90}, MaxSize: Size{Width: 90}},
-							HSpacer{},
+							Label{Text: "Primary interface:"},
+							left(ComboBox{AssignTo: &cbIface, Model: comboItems, CurrentIndex: comboIndex,
+								OnCurrentIndexChanged: func() { syncExtra() }}),
+
+							Label{Text: "Additional interfaces:", Alignment: AlignHNearVNear},
+							extraList,
+
+							VSpacer{ColumnSpan: 2, Size: 6},
+
+							Label{Text: "Capture engine:"},
+							left(ComboBox{AssignTo: &cbEngine, Model: engineNames, CurrentIndex: indexOf(engineIDs, ex.Config.Engine),
+								OnCurrentIndexChanged: func() { updateCLI() }}),
+							Label{Text: ""},
+							hint("Windows built-in: no extra driver, works with security software that blocks WinDivert.\n" +
+								"WinDivert driver: also VPN / tunnel adapters (e.g. WireGuard) that the built-in capture does not see."),
+							VSpacer{ColumnSpan: 2},
 						},
 					},
-					Label{Text: ""},
-					hint("Sent with every flow, to group computers in the collector. Range 0-4294967295 (NetFlow v5: 0-255)."),
+					{
+						AssignTo: &pageOptions,
+						Title:    "Options",
+						Layout:   Grid{Columns: 2, Alignment: AlignHNearVNear},
+						Children: []Widget{
+							Label{Text: "Startup type:"},
+							Composite{
+								Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter, Spacing: 16},
+								Children: []Widget{
+									ComboBox{AssignTo: &cbStartup, Model: startupNames, CurrentIndex: indexOf(startupIDs, ex.StartType),
+										OnCurrentIndexChanged: func() { updateCLI() }},
+									CheckBox{AssignTo: &chkStartNow, Text: "Start the service now", Checked: true},
+									HSpacer{},
+								},
+							},
 
-					Label{Text: "Source name:"},
-					left(LineEdit{AssignTo: &leSource, Text: source, MinSize: Size{Width: 200}, MaxSize: Size{Width: 200}}),
-					Label{Text: ""},
-					hint("Stored in local data and logs only; not sent via NetFlow / IPFIX."),
+							Label{Text: "Forward filtering:"},
+							left(CheckBox{AssignTo: &chkFwd, Text: "Don't send broadcast / multicast received from other computers",
+								Checked: ex.Config.ForwardFilter}),
+							Label{Text: ""},
+							hint("Avoids the same broadcast being reported by every computer in the network. Still stored locally; DHCP is always sent."),
 
-					Label{Text: "Primary interface:"},
-					left(ComboBox{AssignTo: &cbIface, Model: comboItems, CurrentIndex: comboIndex,
-						OnCurrentIndexChanged: func() { syncExtra() }}),
+							VSpacer{ColumnSpan: 2, Size: 6},
 
-					Label{Text: "Additional interfaces:", Alignment: AlignHNearVNear},
-					extraList,
-
-					Label{Text: "Capture engine:"},
-					left(ComboBox{AssignTo: &cbEngine, Model: engineNames, CurrentIndex: indexOf(engineIDs, ex.Config.Engine),
-						OnCurrentIndexChanged: func() { updateCLI() }}),
-					Label{Text: ""},
-					hint("Windows built-in needs no extra driver and works with security software that blocks WinDivert."),
-
-					Label{Text: "Forward filtering:"},
-					left(CheckBox{AssignTo: &chkFwd, Text: "Don't send broadcast / multicast received from other computers",
-						Checked: ex.Config.ForwardFilter}),
-					Label{Text: ""},
-					hint("Avoids the same broadcast being reported by every computer in the network. Still stored locally; DHCP is always sent."),
-
-					VSpacer{ColumnSpan: 2, Size: 6},
-
-					Label{Text: "Install folder:"},
-					Label{Text: ex.Paths.InstallDir},
-					Label{Text: "Data and logs:"},
-					Label{Text: ex.Paths.DataRoot + "   (data kept for 24 h - change in winflowd.ini)"},
-
-					Label{Text: ""},
-					hint("* required"),
+							Label{Text: "Install folder:"},
+							Label{Text: ex.Paths.InstallDir},
+							Label{Text: "Data and logs:"},
+							Label{Text: ex.Paths.DataRoot + "   (data kept for 24 h - change in winflowd.ini)"},
+							VSpacer{ColumnSpan: 2},
+						},
+					},
 				},
 			},
 
 			TextLabel{AssignTo: &status, Text: " ", MinSize: Size{Width: 400}},
-			VSpacer{},
 			Composite{
 				Layout: HBox{MarginsZero: true, Alignment: AlignHNearVCenter},
 				Children: []Widget{
@@ -530,6 +544,7 @@ func runGUI(uninstallMode bool) {
 			},
 		},
 	}.Create()
+
 	if err != nil {
 		walk.MsgBox(nil, "winflowd", "Cannot create the window: "+err.Error(), walk.MsgBoxIconError)
 		return

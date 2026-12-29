@@ -18,6 +18,14 @@ blokira drivere treće strane (npr. Bitdefender GravityZone Anti-Tampering).
 kopiranje datoteka). Eventualni gubici vide se na kraju svake `stats:` linije
 u logu (`ndis queue drops`, `etw events lost`, `etw buffers lost`).
 
+Neke VPN i tunel kartice `ndis` ne vidi: Windowsov capture filter se ne veže
+na kartice koje prenose samo IP pakete, kao što su **WireGuard** tuneli (provjera:
+`Get-NetAdapterBinding -Name <kartica> -AllBindings`, nema `ms_ndiscap`). Ako
+odabrana kartica u prvih 30 s ne da nijedan paket, u logu piše
+`ndis capture: no packets on "..."`. Za takve kartice koristi `windivert`, koji
+hvata sve kartice na IP sloju. Kriptirani promet samog tunela `ndis` i dalje
+vidi na fizičkoj kartici.
+
 Kao druga mogućnost (`engine = windivert`, u instalaciji *Capture engine* ili
 `/engine windivert`) može se koristiti [WinDivert 2.2](https://reqrypt.org/windivert.html),
 otvoreni driver potpisan od Microsofta (LGPL v3). Samo s njim radi opcija
@@ -272,6 +280,7 @@ Datoteke starije od `retention` brišu se automatski, a provjera se radi svakih
 | Windows 10 x64 | Testirano s 1.0.2: instalacija kroz GUI i naredbeni redak, uz aktivan Avast Antivirus (WinDivert nije blokiran) |
 | Windows Server 2025 Standard x64 | Testirano s 1.0.2 |
 | Windows Server 2016–2022 x64 | Još nije testirano; povratne informacije su dobrodošle |
+| WireGuard tunel kartica | Hvata se s `windivert`; `ndis` je ne vidi (vidi poglavlje 1) |
 | Ugrađeno hvatanje (`ndis`) | Testirano s testnim buildovima 1.2.0 na dva računala, svako oko 35 sati: domain controller s Bitdefender GravityZoneom (koji blokira WinDivert) i backup server s vrhovima od oko 70.000 paketa u sekundi |
 | Windows na ARM64, 32-bitni Windows | Nije podržano (postoji samo x64 build) |
 | Graylog, *NetFlow UDP* input, NetFlow v9 | Testirano |
